@@ -756,6 +756,7 @@ class ServerManager:
         self.processes: dict[str, ServerProcess] = {}
         self.watchdog_timers: dict = {}          # kept for backwards compatibility
         self._lock = threading.RLock()
+        self._registry_lock = threading.RLock()  # one change to a server's record at a time
         self._servers_cache = (None, None)       # ((mtime_ns, size), text)
         self._restart_counts: dict[str, int] = {}
         self._stop_requested: set[str] = set()
@@ -995,14 +996,25 @@ class ServerManager:
         except Exception:
             return {}
 
-    def _write_registry(self, server_id: str, **fields):
-        rec = self._read_registry(server_id)
-        rec.update(fields)
-        rec["updated"] = time.time()
+    def _registry_before_change(self, server_id: str) -> dict:
+        """The record as it is now, for a change to it. A file that another program holds for a moment is
+        read again: taking it for empty would throw away the process number of a running server."""
+        path = self._registry_path(server_id)
         try:
-            atomic_write_json(self._registry_path(server_id), rec)
-        except Exception as e:
-            print(f"[WARN] registry write failed for {server_id}: {e}")
+            rec = safe_write.patient(str(path), lambda: json.loads(path.read_text(encoding="utf-8")))
+        except (FileNotFoundError, ValueError):      # there is none yet, or it is damaged
+            return {}
+        return rec if isinstance(rec, dict) else {}
+
+    def _write_registry(self, server_id: str, **fields):
+        with self._registry_lock:       # two changes at once: the second must build on the first
+            try:
+                rec = self._registry_before_change(server_id)
+                rec.update(fields)
+                rec["updated"] = time.time()
+                atomic_write_json(self._registry_path(server_id), rec)
+            except Exception as e:
+                print(f"[WARN] registry write failed for {server_id}: {e}")
 
     def _set_state(self, server_id: str, state: str, **extra):
         self._states[server_id] = state
