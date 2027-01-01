@@ -1,7 +1,9 @@
 """Two parts of Tofu can change a server's record at once without undoing each other."""
 
+import subprocess
 import sys
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -75,6 +77,31 @@ class ServerRecordTests(unittest.TestCase):
     def test_the_first_record(self):
         self.m._write_registry("new", pid=7)
         self.assertEqual(self.m._read_registry("new")["pid"], 7)
+
+    def test_the_window_and_the_watchdog_both_keep_their_changes(self):
+        code = (
+            "import sys, time\n"
+            "sys.path.insert(0, sys.argv[1])\n"
+            "import server_manager\n"
+            "m = server_manager.ServerManager(sys.argv[2])\n"
+            "while time.time() < float(sys.argv[4]):\n"
+            "    pass\n"
+            "for n in range(60):\n"
+            "    m._write_registry('a', **{sys.argv[3]: n})\n"
+        )
+        root = str(Path(__file__).resolve().parents[1])
+        at = str(time.time() + 3)
+        programs = [
+            subprocess.Popen(
+                [sys.executable, "-c", code, root, str(self.m.config_path), key, at],
+                stdout=subprocess.DEVNULL,
+            )
+            for key in ("pid", "players")
+        ]
+        for p in programs:
+            self.assertEqual(p.wait(60), 0)
+        rec = self.m._read_registry("a")
+        self.assertEqual((rec.get("pid"), rec.get("players")), (59, 59))
 
 
 if __name__ == "__main__":

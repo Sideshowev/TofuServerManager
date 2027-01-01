@@ -756,7 +756,6 @@ class ServerManager:
         self.processes: dict[str, ServerProcess] = {}
         self.watchdog_timers: dict = {}          # kept for backwards compatibility
         self._lock = threading.RLock()
-        self._registry_lock = threading.RLock()  # one change to a server's record at a time
         self._servers_cache = (None, None)       # ((mtime_ns, size), text)
         self._restart_counts: dict[str, int] = {}
         self._stop_requested: set[str] = set()
@@ -1007,12 +1006,15 @@ class ServerManager:
         return rec if isinstance(rec, dict) else {}
 
     def _write_registry(self, server_id: str, **fields):
-        with self._registry_lock:       # two changes at once: the second must build on the first
+        # the window and the Watchdog both change it: the second change must build on the first
+        from core import file_lock
+        path = self._registry_path(server_id)
+        with file_lock.held(path):
             try:
                 rec = self._registry_before_change(server_id)
                 rec.update(fields)
                 rec["updated"] = time.time()
-                atomic_write_json(self._registry_path(server_id), rec)
+                atomic_write_json(path, rec)
             except Exception as e:
                 print(f"[WARN] registry write failed for {server_id}: {e}")
 
