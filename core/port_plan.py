@@ -804,12 +804,53 @@ def fix_all(mgr, user: str = "system", check_os: bool = True) -> dict:
 # --------------------------------------------------------------------------- #
 # start-time check
 # --------------------------------------------------------------------------- #
+def _first_start_clash(mgr, srv: dict, my: List[dict], others: dict) -> str:
+    """A port that waits for the game to make its settings file isn't used yet: the first start takes the
+    game's default port. Says what to do when a running server has that one ("" when it's free)."""
+    spec_by_role = {r["role"]: r for r in (spec(srv) or [])}      # None for games Tofu has no port list for
+    for row in my:
+        if row.get("source") != "pending":
+            continue
+
+        role = row.get("role")
+        r = spec_by_role.get(role)
+        if r is None:
+            continue
+
+        default_port = r.get("default")
+        if default_port is None:
+            continue
+
+        span = r.get("span")
+        try:
+            span_val = max(1, int(span) if span is not None else 1)
+        except (TypeError, ValueError):
+            span_val = 1
+
+        for p in range(default_port, default_port + span_val):
+            users = others.get(p)
+            if users:
+                name = users[0].get("name", "another server")
+                return (
+                    "This server has no settings file yet, so its first start uses port %d, "
+                    "and %s is running on that port. Stop %s, start this server once so the game "
+                    "makes its file, then stop it. After that both can run: Tofu gives this one "
+                    "port %d by itself."
+                    % (p, name, name, row["port"])
+                )
+
+    return ""
+
+
 def start_check(mgr, srv: dict, check_os: bool = True) -> dict:
     """{"block": [text], "warn": [text]} - block when a running Tofu server owns
     one of this server's ports; warn when some other program does."""
     block, warn = [], []
     my = [r for r in rows(mgr, srv) if not _switched_off(srv, r)]
     others = usage(mgr, exclude=srv.get("id"), only_running=True)
+    clash = _first_start_clash(mgr, srv, my, others)
+    if clash:
+        block.append(clash)
     reported = set()
     for r in my:
         for p in _ports_of(r):

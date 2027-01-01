@@ -972,6 +972,42 @@ class DesktopSmokeTests(unittest.TestCase):
             self.app.refresh_servers()
         self.assertEqual(shown[-1][0]["n"], 9)                    # a quick answer shows at once
 
+    def test_add_server_form_adds_an_installed_server_where_it_is(self):
+        import app as app_mod
+        from unittest import mock
+        root = self.tmp / "installed valheim"
+        root.mkdir()
+        (root / "valheim_server.exe").touch()
+        (root / "start.bat").write_text('valheim_server -name "Mine" -world "MyWorld" -port 2490\n')
+        ids_before = {s["id"] for s in self.mgr.load_servers()}
+        before = set(self.app.winfo_children())
+        try:
+            with mock.patch("tkinter.messagebox.showwarning"), mock.patch("tkinter.messagebox.showerror"), \
+                    mock.patch("tkinter.messagebox.showinfo"):
+                app_mod.ServerFormMixin._open_server_form(
+                    self.app, "Add New Server", {"name": "Installed one", "type": "steamcmd", "appId": "896660",
+                                                 "directory": str(root),
+                                                 "executable": str(root / "valheim_server.exe")}, "Add Server")
+                for _ in range(10):
+                    self.app.update()
+                dlg = [w for w in self.app.winfo_children() if w not in before][0]
+                ws = [dlg]
+                for w in ws:
+                    ws.extend(w.winfo_children())
+                [b for b in ws if isinstance(b, ctk.CTkButton) and b.cget("text") == "Add Server"][0].invoke()
+                for _ in range(5):
+                    self.app.update()
+            new = [s for s in self.mgr.load_servers() if s["id"] not in ids_before]
+            self.assertEqual(len(new), 1)
+            self.assertEqual(os.path.normcase(new[0]["directory"]), os.path.normcase(str(root)))
+            self.assertIn('-world "MyWorld"', new[0]["launchArgs"])
+            self.assertEqual(new[0]["port"], 2490)
+        finally:
+            for w in self.app.winfo_children():
+                if w not in before:
+                    w.destroy()
+            self.mgr.save_servers([s for s in self.mgr.load_servers() if s["id"] in ids_before])
+
     def test_add_server_form_gives_a_new_folder_and_vs_data_of_its_own(self):
         import app as app_mod
         from unittest import mock
@@ -985,7 +1021,7 @@ class DesktopSmokeTests(unittest.TestCase):
         try:
             with mock.patch("tkinter.messagebox.showwarning"), mock.patch("tkinter.messagebox.showerror"):
                 app_mod.ServerFormMixin._open_server_form(
-                    self.app, "Add New Server", {"name": "VS dup", "type": "vintage-story",
+                    self.app, "Add New Server", {"name": "VS dup.", "type": "vintage-story",
                                                  "directory": str(root)}, "Add Server")
                 for _ in range(10):
                     self.app.update()

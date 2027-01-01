@@ -238,6 +238,15 @@ def _key(directory: str, ark_map=None) -> tuple:
     return os.path.normcase(os.path.normpath(directory or "")), str(ark_map or "").lower()
 
 
+def _key_of(srv: dict) -> tuple:
+    """_key of a server in Tofu's list. An ARK server added on its own names its map only in its start options."""
+    ark_map = srv.get("arkMap")
+    if not ark_map and str(srv.get("appId") or "") in ("2430930", "376030"):
+        m = re.match(r"\s*([A-Za-z][A-Za-z0-9_]*)(?=[?\s]|$)", srv.get("launchArgs") or "")
+        ark_map = m.group(1) if m else None
+    return _key(srv.get("directory"), ark_map)
+
+
 def _game_of(entry: dict, presets) -> str:
     app = str(entry.get("appId") or "")
     if entry.get("arkMap") or app == "2430930":
@@ -308,7 +317,7 @@ def scan(root: str, depth: int = 3, known_dirs=(), limit_seconds: float = 60.0, 
     lets several ARK maps of one install be told apart; own_list is this Tofu's own servers.json."""
     presets, by_first = _catalog()
     known = {os.path.normcase(os.path.normpath(k)) for k in known_dirs if k}
-    known_keys = {_key(s.get("directory"), s.get("arkMap")) for s in (known_servers or []) if s.get("directory")}
+    known_keys = {_key_of(s) for s in (known_servers or []) if s.get("directory")}
     known |= {k[0] for k in known_keys}
     found, end = [], time.time() + limit_seconds
     listed: List[dict] = []
@@ -434,7 +443,7 @@ def import_servers(mgr, items: List[dict], user: str = "gui") -> List[dict]:
     """Add scanned servers (skips folders that are already in Tofu)."""
     servers = mgr.load_servers()
     known = {os.path.normcase(os.path.normpath(s.get("directory") or "")) for s in servers}
-    known_keys = {_key(s.get("directory"), s.get("arkMap")) for s in servers}
+    known_keys = {_key_of(s) for s in servers}
     names = {s.get("name") for s in servers}
     added, extra, clusters = [], {}, {}
     for i, it in enumerate(items):

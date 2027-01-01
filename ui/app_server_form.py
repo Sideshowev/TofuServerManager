@@ -1,7 +1,6 @@
 """The Add / Edit Server form. Part of the desktop app (TofuApp in app.py)."""
 # flake8: noqa
 import os
-import time
 
 import customtkinter as ctk
 import tkinter.messagebox as messagebox
@@ -380,16 +379,24 @@ class ServerFormMixin:
                 messagebox.showwarning("App ID required", "Steam App ID is required for SteamCMD servers.")
                 return
 
+            installed = False
             if not existing.get("id"):
+                from core import new_server
+                have = self.manager.load_servers()
+                why = new_server.problem(name_val, dir_val, have)
+                if why:
+                    messagebox.showwarning("Can't add it like this", why)
+                    return
+                installed = new_server.holds_server(dir_val, exec_var.get().strip(), have)
+            if not existing.get("id") and not installed:      # an installed server is added where it is
                 safe_name = "".join(
                     c if c.isalnum() or c in " -_." else "_" for c in name_val
                 ).strip()
                 if not safe_name:
                     safe_name = "server"
-                from core import new_server
                 # "Name (2)" when another server already has that folder: two servers in
                 # one folder overwrite each other's worlds
-                target_dir = new_server.server_dir(dir_val, safe_name, self.manager.load_servers())
+                target_dir = new_server.server_dir(dir_val, safe_name, have)
                 try:
                     os.makedirs(target_dir, exist_ok=True)
                 except Exception as e:
@@ -527,14 +534,19 @@ class ServerFormMixin:
                             servers[i] = entry
                             break
                 else:
-                    entry["id"] = "srv_" + str(int(time.time() * 1000))
+                    entry["id"] = new_server.new_id(servers)
                     if not entry.get("webAccess"):
                         entry.pop("webAccess", None)
                     for k in ("steamBranch", "steamBranchPassword"):
                         if not entry.get(k):
                             entry.pop(k, None)
                     try:      # Project Zomboid / Vintage Story: settings and world of its own
-                        from core import game_defaults
+                        from core import game_defaults, importer, last_launch
+                        if installed:      # it may have run before: keep the world and options it had
+                            if not entry["launchArgs"]:
+                                entry["launchArgs"] = last_launch.recover(
+                                    dir_val, str(entry.get("appId") or ""), entry.get("executable") or "")[0]
+                            importer._vintage_data(entry, servers)
                         entry["launchArgs"] = game_defaults.new_server_args(entry, servers)
                     except Exception:
                         pass
@@ -552,6 +564,11 @@ class ServerFormMixin:
                 except Exception as e:
                     messagebox.showwarning("Game port", "Saved, but the new port couldn't be written into "
                                                         "the game's settings: " + str(e))
+            moved = ""
+            if not existing.get("id"):
+                from core import port_plan
+                moved = (port_plan.setup_new(self.manager, entry["id"], pinned_game=port_int) or {}).get("moved") or ""
+                entry = self.manager.get_server(entry["id"]) or entry
             dlg.destroy()
             self.refresh_servers()
             try:      # what would stop it starting, said now rather than at its first start
@@ -559,6 +576,8 @@ class ServerFormMixin:
                 found = check(self.manager, entry)
             except Exception:
                 found = []
+            if moved:
+                messagebox.showinfo("The port was changed", moved)
             if found:
                 messagebox.showwarning(
                     "Saved - a few things to check",

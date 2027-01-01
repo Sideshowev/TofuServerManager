@@ -47,6 +47,44 @@ def server_dir(root: str, name: str, servers: Iterable[dict]) -> str:
         n += 1
 
 
+def problem(name: str, directory: str, servers: Iterable[dict]) -> str:
+    """Why a new server can't be added like this, in plain words ("" when it can)."""
+    if name_taken(servers, name):
+        return "A server named '%s' already exists. Choose another name." % name.strip()
+    if not os.path.isabs(directory):
+        return "Choose the full folder path, such as the one the Browse button fills in."
+    return ""
+
+
+def holds_server(directory: str, executable: str, servers: Iterable[dict]) -> bool:
+    """True when directory already holds an installed server that isn't in Tofu yet:
+    it is then added where it is, instead of in a new empty folder below it."""
+    if not os.path.isdir(directory):
+        return False
+    for srv in servers:
+        if _same_dir(srv.get("directory", ""), directory):
+            return False
+
+    if executable:
+        if os.path.isabs(executable):
+            path = executable
+        else:
+            path = os.path.join(directory, executable)
+        if os.path.isfile(path):
+            norm_path = os.path.normcase(os.path.abspath(path))
+            norm_dir = os.path.normcase(os.path.abspath(directory)).rstrip(os.sep) + os.sep
+            if norm_path.startswith(norm_dir):
+                return True
+
+    from core import importer
+    try:
+        presets, by_first = importer._catalog()
+        entries = {n.lower(): n for n in os.listdir(directory)}
+        return importer._match_dir(directory, entries, presets, by_first) is not None
+    except OSError:
+        return False
+
+
 def check_port(value) -> Optional[int]:
     """None for blank; otherwise a port the port planner accepts, or ValueError."""
     from core.port_plan import LOW, HIGH
