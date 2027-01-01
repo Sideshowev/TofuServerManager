@@ -56,9 +56,11 @@ def _save(mgr, data: dict):
 
 
 def verify_zip(path: str, deep: bool = True, scratch: Optional[str] = None) -> dict:
-    """Check one backup zip. {"ok", "files", "bytes", "problems": [...]}"""
+    """Check one backup zip. {"ok", "files", "bytes", "problems": [...], "unchecked": why the world
+    databases inside couldn't be test-opened ("" when they were, or there are none)}"""
     problems: List[str] = []
     files = total = 0
+    unchecked = ""
     try:
         with zipfile.ZipFile(path) as z:
             bad = z.testzip()
@@ -76,25 +78,70 @@ def verify_zip(path: str, deep: bool = True, scratch: Optional[str] = None) -> d
                 dbs = [i for i in infos if i.filename.lower().endswith(SQLITE_EXT) and i.file_size > 0
                        and i.file_size < MAX_DB_CHECK_BYTES]
                 if dbs:
-                    work = tempfile.mkdtemp(prefix="tofusm_check_", dir=scratch)
-                    try:
-                        for i in dbs:
-                            out = os.path.join(work, "db_%d" % len(os.listdir(work)))
-                            with z.open(i) as src, open(out, "wb") as dst:
-                                shutil.copyfileobj(src, dst, 1 << 20)
-                            res = _sqlite_ok(out)
-                            if res is not True:
-                                problems.append("world database %s won't open cleanly (%s)" % (i.filename, res))
-                            os.remove(out)
-                    finally:
-                        shutil.rmtree(work, ignore_errors=True)
+                    found, unchecked = _open_databases(z, dbs, scratch)
+                    problems += found
     except zipfile.BadZipFile:
         problems.append("it isn't a readable zip file")
     except OSError as e:
         problems.append("couldn't read it (%s)" % e)
     except DAMAGED as e:
         problems.append("its contents are damaged and can't be unpacked (%s)" % e)
-    return {"ok": not problems, "files": files, "bytes": total, "problems": problems}
+    return {"ok": not problems, "files": files, "bytes": total, "problems": problems,
+            "unchecked": unchecked}
+
+
+def _unpack(z, info, out: str) -> str:
+    """Unpack one file of the zip to out: "" or why it couldn't be written. An error while reading the
+    zip goes on to the caller, because that is about the backup."""
+    with z.open(info) as src:
+        try:
+            dst = open(out, "wb")
+        except OSError as e:
+            return str(e.strerror or e)
+        why = ""
+        try:
+            while not why:
+                chunk = src.read(1 << 20)
+                if not chunk:
+                    break
+                try:
+                    dst.write(chunk)
+                except OSError as e:
+                    why = str(e.strerror or e)
+        finally:
+            try:
+                dst.close()
+            except OSError as e:
+                why = why or str(e.strerror or e)
+    return why
+
+
+def _open_databases(z, dbs: list, scratch: Optional[str]) -> tuple:
+    """Unpack each world database to a temporary folder and open it: (problems, why it couldn't be done).
+    No room or no permission in that folder says nothing about the backup, so it isn't a problem of the backup."""
+    problems: List[str] = []
+    try:
+        work = tempfile.mkdtemp(prefix="tofusm_check_", dir=scratch)
+    except OSError as e:
+        return problems, str(e.strerror or e)
+
+    try:
+        for n, i in enumerate(dbs):
+            out = os.path.join(work, "db_%d" % n)
+            err = _unpack(z, i, out)
+            if err:
+                return problems, err
+            res = _sqlite_ok(out)
+            if res is not True:
+                problems.append("world database %s won't open cleanly (%s)" % (i.filename, res))
+            try:
+                os.remove(out)
+            except OSError:
+                pass
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+    return problems, ""
 
 
 def _sqlite_ok(path: str):
@@ -125,7 +172,9 @@ def check_server(mgr, sid: str, scratch: Optional[str] = None, now: Optional[flo
         res["ok"] = False
     entry = {"name": newest["name"], "checked": now, "ok": res["ok"], "problems": res["problems"],
              "files": res["files"], "bytes": res["bytes"]}
-    if res["ok"]:
+    if res["unchecked"]:
+        entry["unchecked"] = res["unchecked"]
+    if res["ok"] and not res["unchecked"]:
         entry["last_good"] = {"name": newest["name"], "checked": now, "bytes": res["bytes"]}
     elif last_good:
         entry["last_good"] = last_good
@@ -204,7 +253,10 @@ def summary(mgr, sid: str) -> Optional[dict]:
     if not r:
         return None
     good = r.get("last_good")
-    if r.get("ok"):
+    if r.get("ok") and r.get("unchecked"):
+        text = ("Newest backup checked %s - the zip is whole, but the world inside wasn't test-opened (%s). Check "
+                "that the Windows drive has free space." % (_ago(r["checked"]), r["unchecked"]))
+    elif r.get("ok"):
         text = "Newest backup checked %s - it restores." % _ago(r["checked"])
     elif good:
         text = "Newest backup failed its check (%s). Last backup known to restore: %s." % (
