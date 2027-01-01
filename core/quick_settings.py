@@ -1051,8 +1051,7 @@ def _make_first_json(srv: dict, path: str) -> bool:
     if data is None or os.path.isfile(path) or not os.path.isdir(srv.get("directory") or ""):
         return False
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as fh:
-        json.dump(data, fh, indent=2)
+    safe_write.write_text(path, json.dumps(data, indent=2), newline=os.linesep)
     return True
 
 
@@ -1107,8 +1106,7 @@ def _make_factorio_settings(srv: dict, path: str) -> bool:
         vis.setdefault("lan", True)
         data["visibility"] = vis
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as fh:
-        json.dump(data, fh, indent=2)
+    safe_write.write_text(path, json.dumps(data, indent=2), newline=os.linesep)
     return True
 
 
@@ -1213,9 +1211,8 @@ def _first_files(srv: dict, key: str) -> list:
         cfg = _resolve(srv, "{config}")
         if not os.path.exists(cfg) and os.path.isdir(os.path.dirname(cfg)):
             name = re.sub(r'["\r\n]', "", str(srv.get("name") or "Tofu server"))
-            with open(cfg, "w", encoding="utf-8") as fh:
-                fh.write('// Server settings - Tofu made this file; change it on the Settings tab.\n'
-                         'hostname = "%s";\nmaxPlayers = 32;\n' % name)
+            safe_write.write_text(cfg, '// Server settings - Tofu made this file; change it on the Settings tab.\n'
+                                       'hostname = "%s";\nmaxPlayers = 32;\n' % name, newline=os.linesep)
             notes.append("its settings file (%s)" % os.path.basename(cfg))
     return notes
 
@@ -1362,10 +1359,10 @@ def _make_space_engineers_cfg(srv: dict, path: str) -> bool:
         return False
     world = "Star System" if "Star System" in names else names[0]
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as fh:
-        fh.write(SE_FIRST_CFG % {"port": int(srv.get("port") or 27016),
-                                 "name": escape(str(srv.get("name") or "Tofu server")),
-                                 "world": escape(os.path.join(worlds, world))})    # full path: a relative one isn't found
+    text = SE_FIRST_CFG % {"port": int(srv.get("port") or 27016),
+                           "name": escape(str(srv.get("name") or "Tofu server")),
+                           "world": escape(os.path.join(worlds, world))}    # full path: a relative one isn't found
+    safe_write.write_text(path, text, newline=os.linesep)
     return True
 
 
@@ -1680,8 +1677,7 @@ def write_value(srv, where, value, typ):
         with open(path, "w", encoding="utf-8") as fh:      # Source games don't ship a server.cfg
             fh.write("// Server settings - the game runs this file every time a map starts.\n")
     if where[1] in MADE_BY_TOFU and not os.path.isfile(path) and os.path.isdir(os.path.dirname(path)):
-        with open(path, "w", encoding="utf-8") as fh:     # the game never makes these itself
-            fh.write(MADE_BY_TOFU[where[1]])
+        safe_write.write_text(path, MADE_BY_TOFU[where[1]], newline=os.linesep)     # the game never makes these itself
     if not os.path.isfile(path):
         raise FileNotFoundError("%s doesn't exist yet. Start the server once so it creates its config, then "
                                 "try again." % os.path.basename(path))

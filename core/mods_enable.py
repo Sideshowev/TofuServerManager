@@ -305,8 +305,7 @@ def cs2_gameinfo(srv, folder=None, profile=None) -> Optional[str]:
     nl = "\r\n" if "\r\n" in text else "\n"
     text = text[:at] + indent + CS2_LINE + nl + text[at:]
     safe_write.backup(gi)
-    with open(gi, "w", encoding="utf-8", newline="") as f:
-        f.write(text)
+    safe_write.write_text(gi, text)
     return None
 
 
