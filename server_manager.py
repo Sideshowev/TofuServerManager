@@ -5070,7 +5070,8 @@ class ServerManager:
 
     def _after_backup(self, server_id, dest, zip_path, count, total, keep, reason, skipped=None) -> dict:
         from core import backup_notes
-        backup_notes.record(dest, zip_path.name, reason)
+        whole = bool(count) and not skipped
+        backup_notes.record(dest, zip_path.name, reason, whole)
 
         if keep is None:
             try:
@@ -5078,10 +5079,10 @@ class ServerManager:
             except (TypeError, ValueError):
                 keep = 10
         from core import backup_retention
-        # a backup that had to leave something out doesn't count towards the number kept, so it
-        # can't push the last whole one out (and the folder still can't grow for ever)
+        # the newest backup that isn't missing anything always stays, however many incomplete ones come
+        # after it (the drive with the saves is unplugged, a save folder moved)
         pruned = self._prune_backups(dest, keep + 1 if (skipped and keep > 0) else keep, backup_notes.kept(dest),
-                                     backup_retention.tiers(self))
+                                     backup_retention.tiers(self), always=backup_notes.last_whole(dest, dest))
         if pruned:
             backup_notes.tidy(dest)
         if self.db is not None:
@@ -5097,8 +5098,8 @@ class ServerManager:
         elif skipped:
             names = "; ".join("%s %s" % (x["file"], x["why"]) for x in skipped[:3])
             more = " and %d more" % (len(skipped) - 3) if len(skipped) > 3 else ""
-            result["warning"] = ("This backup is missing %d file%s: %s%s. It doesn't count towards the backups "
-                                 "kept, so an older whole one stays. If the server "
+            result["warning"] = ("This backup is missing %d file%s: %s%s. The newest backup that has "
+                                 "everything always stays. If the server "
                                  "was running, a file may have been busy: try again when it's stopped."
                                  % (len(skipped), "" if len(skipped) == 1 else "s", names, more))
             result["skipped"] = skipped
@@ -5144,9 +5145,12 @@ class ServerManager:
             except OSError:
                 pass
             from core import backup_notes, backup_retention   # kept on this PC = kept in the copy too
+            notes = backup_notes.folder(self, server_id)
+            # this PC's last whole one too: the note that an older copy here misses something is gone
+            # once that backup is cleaned up on this PC, so the copies alone can't tell
             self._prune_backups(folder, int(keep or self.get_setting("backup_keep", 10) or 10),
-                                backup_notes.kept(backup_notes.folder(self, server_id)),
-                                backup_retention.tiers(self))
+                                backup_notes.kept(notes), backup_retention.tiers(self),
+                                always=backup_notes.last_whole(notes, notes) | backup_notes.last_whole(folder, notes))
             if os.path.getsize(dest) != os.path.getsize(zip_path):
                 raise OSError("the copy is incomplete")
             self._mirror_status(True, target)
@@ -5219,9 +5223,10 @@ class ServerManager:
         return {"ok": False, "error": str(res)}
 
     @staticmethod
-    def _prune_backups(folder: Path, keep: int, protect=(), tiers=None) -> int:
+    def _prune_backups(folder: Path, keep: int, protect=(), tiers=None, always=()) -> int:
         """Keep the newest ``keep`` regular backups (safety pre-restore backups are kept too).
         protect: names marked "keep" - never deleted and not counted.
+        always: names that count like any other but are never deleted (the last whole backup).
         tiers: also one a day / week / month and a size limit (core.backup_retention.tiers)."""
         from core import backup_retention
         if keep <= 0:
@@ -5244,7 +5249,7 @@ class ServerManager:
             except OSError:
                 pass
         stay = backup_retention.choose(items, keep, t.get("daily", 0), t.get("weekly", 0),
-                                       t.get("monthly", 0), t.get("max_gb", 0), protected_bytes)
+                                       t.get("monthly", 0), t.get("max_gb", 0), protected_bytes) | set(always)
         removed = 0
         for old in regular:
             if old.name in stay:

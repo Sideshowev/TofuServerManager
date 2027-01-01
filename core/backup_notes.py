@@ -2,7 +2,7 @@
 "keep this one" so the clean-up of old backups never deletes it.
 
 The notes live next to the zips in ``backups/<server id>/tofusm_backups.json``
-({zip name: {"reason", "note", "keep"}}), so nothing about a backup has to be
+({zip name: {"reason", "note", "keep", "missing"}}), so nothing about a backup has to be
 re-read from inside the zip just to list it. Other managers (AMP's sticky
 backups, Pterodactyl's locked backups) have the same idea; here a kept backup
 doesn't count towards "keep the newest N", so the clean-up never has to choose
@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from pathlib import Path
 from typing import Dict, Optional
 
@@ -52,14 +53,41 @@ def kept(where: Path) -> set:
     return {k for k, v in read(where).items() if v.get("keep")}
 
 
-def record(where: Path, name: str, reason: str) -> None:
+def record(where: Path, name: str, reason: str, whole: bool = True) -> None:
     """Called when a backup is made."""
     try:
         data = read(where)
-        data.setdefault(name, {})["reason"] = str(reason or "manual")[:40]
+        entry = data.setdefault(name, {})
+        entry["reason"] = str(reason or "manual")[:40]
+        if whole:
+            entry.pop("missing", None)
+        else:
+            entry["missing"] = True
         _write(where, data)
     except OSError:
         pass
+
+
+def last_whole(zips: Path, notes: Path) -> set:
+    """The newest backup in zips that isn't missing anything, as a set of one name (empty when there is none).
+    The clean-up never removes it: a run of backups without the world must not push out the last real one."""
+    data = read(notes)
+    now = time.time()
+    candidates = []
+    for p in Path(zips).glob("*.zip"):
+        name = p.name
+        if name.startswith("pre_restore_"):
+            continue
+        entry = data.get(name, {})
+        if entry.get("missing"):
+            continue
+        try:
+            mtime = p.stat().st_mtime
+        except OSError:
+            continue
+        # one dated in the future (the PC clock was ahead) counts as older than all others
+        candidates.append((mtime <= now + 300, mtime, name))
+    return {max(candidates)[2]} if candidates else set()
 
 
 def tidy(where: Path) -> None:

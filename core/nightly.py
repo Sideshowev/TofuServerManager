@@ -301,8 +301,13 @@ def run(mgr, tracker=None, notify: Optional[Callable[[str, str], None]] = None,
         write_state(mgr, phase="backing up")
         for sid in running:
             try:
-                mgr.backup_server_world(sid, reason="nightly")
+                r = mgr.backup_server_world(sid, reason="nightly") or {}
                 backups.append(sid)
+                if r.get("warning"):
+                    not_backed_up.append("%s: %s" % (names.get(sid, sid), r["warning"]))
+                if r.get("mirror_error"):
+                    not_backed_up.append("%s: the backup was made, but copying it to the second backup folder "
+                                         "failed: %s" % (names.get(sid, sid), r["mirror_error"]))
             except Exception as e:
                 log("[WARN] nightly backup of %s failed: %s" % (names.get(sid, sid), e))
                 not_backed_up.append("%s: %s" % (names.get(sid, sid), e))
