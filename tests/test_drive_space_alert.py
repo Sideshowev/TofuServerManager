@@ -68,9 +68,9 @@ class DriveSpaceTests(unittest.TestCase):
         self.assertIn("Tofu and its backups", r[0][3])
 
     def test_each_drive_is_looked_at_once(self):
-        self.check({}, dirs=("x:\\a", "X:\\b"))
+        r = self.check({}, dirs=("x:\\a", "X:\\b"))
         self.assertEqual(self.asked, ["X:"])
-        self.assertEqual(self.told, [])
+        self.assertEqual(r, [])       # only drives: this PC itself may be short of RAM
 
     def test_one_bad_server_does_not_hide_the_rest(self):
         def worlds(srv):
