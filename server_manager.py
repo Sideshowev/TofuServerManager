@@ -1602,8 +1602,21 @@ class ServerManager:
         except Exception:
             pass
 
+        if str(srv_def.get("appId") or "") == "376030" and "-automanagedmods" in (srv_def.get("launchArgs") or "").lower():
+            try:        # ARK: Survival Evolved's own mod downloads need SteamCMD inside the server folder
+                from core.mods_ids import ensure_ase_steamcmd
+                n = ensure_ase_steamcmd(self, srv_def)
+                if n:
+                    log_file.write(("==== Tofu: " + n + " ====\n").encode("utf-8"))
+            except Exception as e:
+                print(f"[WARN] ARK SteamCMD: {e}")
         plan = self.launch_plan(srv_def, exe=exe)
         start_in, cmd, game_env = plan["start_in"], plan["cmd"], plan["env"]
+        if plan.get("note"):
+            try:
+                log_file.write(("==== Tofu: " + plan["note"] + " ====\n").encode("utf-8"))
+            except Exception:
+                pass
         own_log = ""
         try:      # a game that writes its log to a file of its own (7 Days to Die): shown in the console too
             from core import game_defaults as _gd1
@@ -2285,6 +2298,16 @@ class ServerManager:
         args = srv_def.get("launchArgs") or ""
         start_in = _gd.working_dir(srv_def, exe, directory)
         exe = _gd.full_launcher(srv_def, exe)
+        note = ""
+        direct = _gd.seven_days_direct(srv_def, exe)
+        if direct:
+            # 7 Days to Die's own startdedicated.bat starts the game in the background and then waits
+            # for a key press, so it never ends: Tofu watched the waiting .bat, never saw the game
+            # crash, followed a log the .bat doesn't write and had to force every stop. Tofu gives
+            # the game the same options itself, so it starts the game's program directly.
+            note = "started %s directly (its %s waits for a key press, so Tofu couldn't watch the game)" % (
+                os.path.basename(direct), os.path.basename(exe))
+            exe, start_in = direct, os.path.dirname(direct)
         cmd = None
         if _hy.is_hytale(srv_def):
             cmd = _hy.launch_command(srv_def, exe, args, windows=windows)
@@ -2292,7 +2315,7 @@ class ServerManager:
             cmd = _mc.launch_command(srv_def, exe, args, windows=windows)
         if cmd is None:
             cmd = build_launch_command(exe, args, windows=windows)
-        return {"exe": exe, "start_in": start_in, "cmd": cmd, "env": _gd.game_env(srv_def)}
+        return {"exe": exe, "start_in": start_in, "cmd": cmd, "env": _gd.game_env(srv_def), "note": note}
 
     def generate_start_bat(self, server_id: str) -> str:
         """Write a double-clickable start.bat next to the server (for manual use).
@@ -2321,10 +2344,15 @@ class ServerManager:
                     login = "+login " + user if user else "+login anonymous"
                 else:
                     login = "+login anonymous"
+                # the folder before the login (Valve's order - SteamCMD warns and may ignore it otherwise),
+                # no trailing backslash ("D:\x\" would end the quotes), and the server's Steam branch
+                folder = directory.rstrip("\\/") or directory
+                branch = str(srv_def.get("steamBranch") or "").strip()
                 validate_line = (
-                    '"' + steamcmd + '" ' + login
-                    + ' +force_install_dir "' + directory
-                    + '" +app_update ' + str(app_id) + ' +quit'
+                    '"' + steamcmd + '" +force_install_dir "' + folder + '" ' + login
+                    + ' +app_update ' + str(app_id)
+                    + ((' -beta ' + branch) if branch and re.fullmatch(r"[\w.\-]+", branch) else "")
+                    + ' +quit'
                 )
             except Exception as e:
                 print(f"[WARN] start.bat validate step skipped: {e}")
@@ -3434,6 +3462,9 @@ class ServerManager:
             found = steamcmd_errors.classify(full_output, proc.returncode, directory)
             if found["hint"]:
                 hint = found["hint"]
+            if found.get("kind") == steamcmd_errors.LOGIN or proc.returncode == 5:
+                hint += steamcmd_errors.login_steps(self._steamcmd_path(download=False),
+                                                    self.get_setting("steam_username", "") or "")
             if tries:
                 hint += " (Tried %d more time%s.)" % (tries, "" if tries == 1 else "s")
             nl = chr(10)

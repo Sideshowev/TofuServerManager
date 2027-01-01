@@ -79,6 +79,23 @@ class JsonEncodingTests(unittest.TestCase):
         self.assertIn("Café", text)
 
 
+class JsoncQuickSettingsTests(unittest.TestCase):
+    def test_comments_stay(self):
+        import tempfile
+        import os
+        d = tempfile.mkdtemp()
+        path = os.path.join(d, "cfg.json")
+        Path(path).write_text('{\n  // the name\n  "name": "Old",\n  "slots": 8,\n}\n')
+        srv = {"id": "x", "directory": d}
+        Q.write_value(srv, ("json", "cfg.json", "name"), "New name", "text")
+        Q.write_value(srv, ("json", "cfg.json", "slots"), 12, "int")
+        text = Path(path).read_text()
+        self.assertIn("// the name", text)
+        self.assertIn('"name": "New name"', text)
+        self.assertIn('"slots": 12', text)
+        self.assertEqual(Q.read_value(srv, ("json", "cfg.json", "name")), "New name")
+
+
 class MoreReviewTests(unittest.TestCase):
     def test_unreal_2_and_3_ini_files_are_held_while_the_game_runs(self):
         for p in (r"C:\KF2\KFGame\Config\PCServer-KFGame.ini", r"C:\C\UDKGame\Config\PCServer-UDKGame.ini",

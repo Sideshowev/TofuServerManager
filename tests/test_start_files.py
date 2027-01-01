@@ -227,6 +227,25 @@ class SettingsTheGameNeedsAtStart(unittest.TestCase):
                         [i for i, l in enumerate(lines) if "valheim_server.exe" in l][0])
 
 
+class StartFileSteamCmdLine(unittest.TestCase):
+    def test_folder_first_then_login_with_the_branch(self):
+        from unittest import mock
+        tmp = make_env([{"id": "v", "name": "V"}])
+        m = engine(tmp).manager
+        s = m.load_servers()
+        s[0].update(appId="896660", updateBeforeStart=True, steamBranch="public-test",
+                    executable=os.path.join(s[0]["directory"], "valheim_server.exe"))
+        s[0]["directory"] = s[0]["directory"] + os.sep
+        m.save_servers(s)
+        Path(s[0]["directory"], "valheim_server.exe").write_text("x")
+        with mock.patch.object(m, "_steamcmd_path", lambda download=False: "C:\\S\\steamcmd.exe"):
+            lines = bat_lines(m.generate_start_bat("v"))
+        line = next(l for l in lines if "steamcmd.exe" in l)
+        self.assertLess(line.index("+force_install_dir"), line.index("+login"))
+        self.assertIn("-beta public-test", line)
+        self.assertNotIn(os.sep + '"', line)              # no backslash right before a closing quote
+
+
 class StartFileUsesTheSameLauncher(unittest.TestCase):
 
     def test_bat_program_is_called(self):

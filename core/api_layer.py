@@ -120,7 +120,7 @@ def restore_masked(new: str, old: str) -> str:
 # Only "password=" used to be masked, so the others went to every web role, access key and linked PC.
 import re as _re
 _SECRET_OPT = _re.compile(
-    r"(?i)((?<![\w])[-+?&]?[\w.]*(?:password|passwd|pass|psw|pwd|secret|token|api_?key))"
+    r"(?i)((?<![\w])[-+?&]?[\w.]*(?:password|passwd|pass|psw|pwd|secret|token|api_?key|setsteamaccount|licensekey))"
     r"(\s*=\s*|:(?!\\)|\s+)(?![-+]\w)(\"[^\"]*\"|[^\s?&\"]+)")
 
 

@@ -72,21 +72,32 @@ def _seven_days(d, args) -> List[str]:
     cfg = get_arg(args, "configfile") or "serverconfig.xml"
     cfg = rel_or_abs(d, cfg)
     folder = None
+    user_data = os.path.join(appdata(), "7DaysToDie")
     try:
         with open(cfg, encoding="utf-8", errors="replace") as f:
             text = f.read()
         from core.xml_comments import blank
         text = blank(text)
-        for prop in ("SaveGameFolder", "UserDataFolder"):
-            m = re.search(r'(?i)<property\s+name="%s"\s+value="([^"]+)"' % prop, text)
-            if m and m.group(1).strip():
-                folder = rel_or_abs(d, m.group(1).strip())
-                if prop == "UserDataFolder":
-                    folder = os.path.join(folder, "Saves")
-                break
+        m = re.search(r'(?i)<property\s+name="UserDataFolder"\s+value="([^"]+)"', text)
+        if m and m.group(1).strip():
+            user_data = rel_or_abs(d, m.group(1).strip())
+        m = re.search(r'(?i)<property\s+name="SaveGameFolder"\s+value="([^"]+)"', text)
+        if m and m.group(1).strip():
+            folder = rel_or_abs(d, m.group(1).strip())
     except OSError:
         pass
-    return [folder or os.path.join(appdata(), "7DaysToDie", "Saves")]
+    saves = folder or os.path.join(user_data, "Saves")
+    out = [saves]
+    # A random world (GameWorld=RWG) is made once into GeneratedWorlds\<world>; its save in
+    # Saves\<world>\ is no use without it. Only the worlds this server has saves for go in.
+    gen = os.path.join(user_data, "GeneratedWorlds")
+    try:
+        for w in sorted(os.listdir(saves)):
+            if os.path.isdir(os.path.join(saves, w)) and os.path.isdir(os.path.join(gen, w)):
+                out.append(os.path.join(gen, w))
+    except OSError:
+        pass
+    return out
 
 
 def _core_keeper(d, args) -> List[str]:

@@ -58,6 +58,26 @@ class PickedPortTests(unittest.TestCase):
         self.assertIn("-port 2480", m.get_server("b")["launchArgs"])
 
 
+class SevenDaysDashboardTests(unittest.TestCase):
+    def _two(self, enabled):
+        m = engine(make_env([{"id": "a", "name": "7D A", "appId": "294420"},
+                             {"id": "b", "name": "7D B", "appId": "294420"}])).manager
+        for sid, port, tel in (("a", 26900, 8081), ("b", 26910, 8091)):
+            d = Path(m.get_server(sid)["directory"])
+            (d / "serverconfig.xml").write_text(
+                '<?xml version="1.0"?>\n<ServerSettings>\n<property name="ServerPort" value="%d" />\n'
+                '<property name="TelnetPort" value="%d" />\n<property name="WebDashboardEnabled" value="%s" />\n'
+                '<property name="WebDashboardPort" value="8080" />\n</ServerSettings>\n' % (port, tel, enabled))
+        return m
+
+    def test_two_dashboards_on_8080_clash(self):
+        m = self._two("true")
+        self.assertTrue(any(8080 in p["ports"] for p in port_plan.clash_pairs(m)), port_plan.clash_pairs(m))
+
+    def test_dashboards_switched_off_dont(self):
+        self.assertEqual(port_plan.clash_pairs(self._two("false")), [])
+
+
 class SharedFileTests(unittest.TestCase):
     def test_two_servers_reading_one_settings_file_are_not_moved_through_it(self):
         m = engine(make_env([{"id": "a", "name": "Pal1", "appId": "2394010", "launchArgs": "-port=8211", "_dir": "pal"},

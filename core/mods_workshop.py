@@ -128,11 +128,17 @@ class WorkshopBackend:
                 names = []
                 for pak in paks:
                     dest = os.path.join(mods_dir, os.path.basename(pak))
+                    names.append(os.path.basename(pak))
+                    if not i.get("enabled", True):
+                        continue            # a turned-off mod's .pak isn't copied back in (GBs each time)
                     # any difference, not only a newer file: a rolled-back mod is older than the copy here
                     if (not os.path.isfile(dest) or abs(os.path.getmtime(dest) - os.path.getmtime(pak)) > 1
                             or os.path.getsize(dest) != os.path.getsize(pak)):
-                        shutil.copy2(pak, dest)
-                    names.append(os.path.basename(pak))
+                        try:
+                            shutil.copy2(pak, dest)
+                        except PermissionError:
+                            raise ModError("%s is in use - stop the server, then press Update again to copy "
+                                           "the new version in." % os.path.basename(pak))
                 i["files"] = names
                 if i.get("enabled", True) and names:
                     lines += ["*" + n for n in names]
@@ -160,7 +166,9 @@ class WorkshopBackend:
         for k in glob.glob(os.path.join(src, "*", "*.bikey")) + glob.glob(os.path.join(src, "*.bikey")):
             os.makedirs(keys_dir, exist_ok=True)
             dest = os.path.join(keys_dir, os.path.basename(k))
-            if not os.path.isfile(dest):
+            # a mod re-signed under the same key name: the new key is copied, or players get kicked
+            if not os.path.isfile(dest) or os.path.getsize(dest) != os.path.getsize(k) \
+                    or abs(os.path.getmtime(dest) - os.path.getmtime(k)) > 1:
                 shutil.copy2(k, dest)
             out.append(os.path.basename(k))
         return sorted(set(out))
@@ -185,9 +193,15 @@ class WorkshopBackend:
                 if k not in used and os.path.isfile(kp):
                     move_to(kp, self.mm.trash(srv["id"]))
         if self.kind == "conan":
+            src_dir = self.content(srv, item["id"])
             for n in item.get("files") or []:
                 fp = os.path.join(d, "ConanSandbox", "Mods", n)
-                if os.path.isfile(fp):
+                if not os.path.isfile(fp):
+                    continue
+                src = os.path.join(src_dir, n)
+                if os.path.isfile(src) and os.path.getsize(src) == os.path.getsize(fp):
+                    os.remove(fp)        # only a copy of the Workshop file: no copy of GBs kept in the trash
+                else:
                     move_to(fp, self.mm.trash(srv["id"]))
         if self.kind == "squad":
             link = os.path.join(d, "SquadGame", "Plugins", "Mods", item["id"])
@@ -276,7 +290,10 @@ class WorkshopBackend:
                          "enabled": i.get("enabled", True), "order": n + 1, "version": "",
                          "size": int(meta.get("size") or 0) or (size_of(path) if downloaded else 0),
                          "url": "https://steamcommunity.com/sharedfiles/filedetails/?id=" + i["id"],
-                         "update_available": bool(latest and installed_at and latest > installed_at + 60),
+                         # a mod whose folder went missing is offered for download again, or the only
+                         # way out was remove and add (losing its place in the load order)
+                         "update_available": (not downloaded) or bool(latest and installed_at
+                                                                      and latest > installed_at + 60),
                          "missing": not downloaded, "server_only": bool(i.get("server_only")),
                          "folder": i.get("folder")})
         extra = {"folder": self.content(srv)}

@@ -166,6 +166,16 @@ class SteamCmdPlugin(ManagedServerPlugin):
         from core.a2s import query_info
         game, query = _ports_from_args(srv.get("launchArgs") or "")
         game = srv.get("port") or game
+        try:
+            # the game port as the game reads it (7 Days to Die's ServerPort in serverconfig.xml): the
+            # port saved in Tofu can be blank or out of date when the owner changed the file
+            from core import port_plan
+            real = next((r.get("port") for r in port_plan.rows(self.manager, srv)
+                         if r.get("role") == "game" and r.get("port")), None) if self.manager else None
+            if real:
+                game = int(real)
+        except Exception:
+            pass
         candidates = []
         own = [p for p in (srv.get("queryPort"), query) if p]
         others = self._ports_of_other_servers(srv)

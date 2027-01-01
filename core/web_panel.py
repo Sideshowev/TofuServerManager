@@ -233,7 +233,7 @@ class WebPanel:
         self._send(h, 302, b"", "text/plain", hdr)
 
     @staticmethod
-    def _token(h) -> Optional[str]:
+    def _token(h, name: str = "bb_session") -> Optional[str]:
         raw = h.headers.get("Cookie")
         if not raw:
             return None
@@ -242,8 +242,16 @@ class WebPanel:
             c.load(raw)
         except cookies.CookieError:
             return None
-        m = c.get("bb_session")
+        m = c.get(name)
         return m.value if m else None
+
+    def _to_discord(self, h):
+        """Send the browser to Discord, remembering in this browser which sign-in it started, so a
+        link to the callback made in someone else's browser can't sign this one in as them."""
+        url = self.auth.login_url()
+        state = parse_qs(urlparse(url).query).get("state", [""])[0]
+        return self._redirect(h, url, {"Set-Cookie": "bb_oauth=%s; Path=/auth; HttpOnly; SameSite=Lax; "
+                                                     "Max-Age=600" % state})
 
     # -- routing ------------------------------------------------------------------
     def _route(self, h, method):
@@ -267,11 +275,11 @@ class WebPanel:
                                   "needs to finish setup in Tofu \u2192 Settings \u2192 Web Panel:</p><ul>"
                                   + "".join("<li>%s</li>" % p for p in probs) + "</ul><p>Or make a panel account "
                                   "there (Panel accounts) to sign in without Discord.</p>"), "text/html")
-            return self._redirect(h, self.auth.login_url())
+            return self._to_discord(h)
         if path == "/login/discord":
             if self.auth.problems():
                 return self._redirect(h, "/login")
-            return self._redirect(h, self.auth.login_url())
+            return self._to_discord(h)
         if path == "/auth/local" and method == "POST":
             return self._local_sign_in(h)
         if path == "/auth/callback":
@@ -279,8 +287,13 @@ class WebPanel:
             if "error" in q:
                 return self._send(h, 200, _page("Tofu", "<h1>Login cancelled</h1><a class='btn' href='/login'>"
                                   "Try again</a>"), "text/html")
+            state = q.get("state", [""])[0]
+            if not state or self._token(h, "bb_oauth") != state:
+                return self._send(h, 403, _page("Tofu", "<h1>No access</h1><p>This sign-in wasn't started in "
+                                  "this browser. Please try again.</p><a class='btn' href='/login'>Try again</a>"),
+                                  "text/html")
             try:
-                s = self.auth.complete_login(q.get("code", [""])[0], q.get("state", [""])[0])
+                s = self.auth.complete_login(q.get("code", [""])[0], state)
             except PermissionError as e:
                 return self._send(h, 403, _page("Tofu", "<h1>No access</h1><p>%s</p><a class='btn' "
                                   "href='/login'>Try again</a>" % html.escape(str(e))), "text/html")
@@ -297,6 +310,10 @@ class WebPanel:
             cookie = "bb_session=%s; Path=/; HttpOnly; SameSite=Lax; Max-Age=%d" % (s["token"], SESSION_MAX)
             return self._redirect(h, "/", {"Set-Cookie": cookie})
         if path == "/logout":
+            if method != "POST":
+                # a link or picture on another page could sign people out with a plain GET
+                return self._send(h, 200, _page("Tofu", "<h1>Sign out?</h1><form method='post' action='/logout'>"
+                                  "<button class='btn' type='submit'>Sign out</button></form>"), "text/html")
             self.auth.logout(self._token(h))
             return self._redirect(h, "/", {"Set-Cookie": "bb_session=; Path=/; Max-Age=0"})
 

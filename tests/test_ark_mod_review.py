@@ -83,6 +83,42 @@ class ArkModReviewTests(unittest.TestCase):
         self.assertIn("XPMultiplier=3", text)
 
 
+class ClusterDirTests(unittest.TestCase):
+    def test_a_map_added_later_gets_the_shared_folder_at_its_start(self):
+        _e, m, ids, inst = cluster(maps=("The Island", "Ragnarok"), own=("Ragnarok",))
+        ark_cluster.fix(m, ids[0], action="cluster_dir")
+        shared = m.get_cluster_settings("Bao")["clusterDir"]
+        m.setup_ark_cluster(str(inst), "Bao", ["Scorched Earth"])
+        se = next(s for s in m.load_servers() if s.get("arkFriendly") == "Scorched Earth")
+        self.assertNotEqual(ark_cluster.flag(se["launchArgs"], "ClusterDirOverride"), shared)
+        done = ark_cluster.preflight(m, se)
+        self.assertIn("shared cluster folder put on it", done)
+        self.assertEqual(ark_cluster.flag(m.get_server(se["id"])["launchArgs"], "ClusterDirOverride"), shared)
+        self.assertEqual(ark_cluster.preflight(m, m.get_server(se["id"])), [])
+
+
+class SecondInstallTests(unittest.TestCase):
+    def test_maps_in_a_second_folder_share_the_uploads_folder_from_the_start(self):
+        from core import ark_setup
+        from test_engine import engine, make_env
+        tmp = make_env([])
+        m = engine(tmp).manager
+        a, b = tmp / "ASA", tmp / "ASA2"
+        a.mkdir()
+        b.mkdir()
+        ark_setup.create(m, str(a), "Tofu", ["The Island"], settings={"adminPassword": "pw"},
+                         check_os=False, lookup=False)
+        self.assertIsNone(ark_cluster.flag(m.load_servers()[0]["launchArgs"], "ClusterDirOverride"))
+        r = ark_setup.create(m, str(b), "Tofu", ["Scorched Earth"], settings={}, check_os=False, lookup=False)
+        self.assertIn("keeps uploads in", r["note"])
+        want = os.path.join(str(a), "ShooterGame", "Saved", "clusters")
+        for s in m.load_servers():
+            self.assertEqual(os.path.normcase(ark_cluster.flag(s["launchArgs"], "ClusterDirOverride")),
+                             os.path.normcase(want), s["name"])
+        self.assertNotIn("Maps use different install folders without a shared cluster folder",
+                         [i["title"] for i in ark_cluster.check(m, m.load_servers()[0]["id"])["issues"]])
+
+
 class OnlyShownMapsTests(unittest.TestCase):
     def test_power_can_be_held_to_some_maps(self):
         _e, m, ids, inst = cluster()

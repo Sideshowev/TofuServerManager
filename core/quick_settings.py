@@ -282,6 +282,10 @@ GAMES: Dict[str, dict] = {
         ("sv_password", "Password", "password", ("cfg", "{srccfg}", "sv_password")),
         ("rcon_password", "Admin (RCON) password", "password", ("cfg", "{srccfg}", "rcon_password")),
         ("maxplayers", "Max players", "int", ("launch", "{maxplayers}", " ")),
+        # without a game server login token Valve keeps the server off the public list (Counter-Strike 2
+        # and other Source games); made at steamcommunity.com/dev/managegameservers with the game's app id
+        ("sv_setsteamaccount", "Steam game server token (for the public list)", "password",
+         ("launch", "+sv_setsteamaccount", " ")),
     ]},
     # Terraria (Steam app and the official zip): the dedicated server's own launch options
     "105600": {"note": "Saved in the launch options.", "fields": [
@@ -702,6 +706,25 @@ def game_key(srv: dict) -> Optional[str]:
 # --------------------------------------------------------------------------- #
 # path placeholders
 # --------------------------------------------------------------------------- #
+def _pal_fill(d: str, path: str) -> None:
+    """Palworld writes an empty PalWorldSettings.ini on its first start; the game's full list is in
+    DefaultPalWorldSettings.ini. Copied when the file is missing or has no OptionSettings line, so the
+    settings page isn't blank."""
+    default = os.path.join(d, "DefaultPalWorldSettings.ini")
+    if not os.path.isfile(default):
+        return
+    try:
+        if os.path.isfile(path):
+            with open(path, encoding="utf-8-sig", errors="replace") as fh:
+                if re.search(r"(?im)^\s*OptionSettings\s*=", fh.read()):
+                    return
+        import shutil
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        shutil.copy2(default, path)
+    except OSError:
+        pass
+
+
 def _resolve(srv: dict, path: str) -> str:
     d = srv.get("directory") or ""
     args = srv.get("launchArgs") or ""
@@ -720,12 +743,27 @@ def _resolve(srv: dict, path: str) -> str:
         path = path.replace("{truckhome}", rel_or_abs(d, home))
     if "{palini}" in path:
         path = os.path.join(d, "Pal", "Saved", "Config", "WindowsServer", "PalWorldSettings.ini")
+        _pal_fill(d, path)
     if "{vrising}" in path:
         root = get_arg(args, "persistentDataPath")
         cands = [os.path.join(rel_or_abs(d, root), "Settings", "ServerHostSettings.json")] if root else []
         cands.append(os.path.join(d, "save-data", "Settings", "ServerHostSettings.json"))
         cands.append(os.path.join(d, "VRisingServer_Data", "StreamingAssets", "Settings", "ServerHostSettings.json"))
         path = next((c for c in cands if os.path.isfile(c)), cands[-1])
+        if root and path == cands[-1] and os.path.isfile(path):
+            # with -persistentDataPath the game reads <path>/Settings; Stunlock's guide copies both files
+            # there. Writing into StreamingAssets changed the install's own template, which updates replace.
+            import shutil
+            want = os.path.join(rel_or_abs(d, root), "Settings")
+            try:
+                os.makedirs(want, exist_ok=True)
+                for fn in ("ServerHostSettings.json", "ServerGameSettings.json"):
+                    src = os.path.join(os.path.dirname(path), fn)
+                    if os.path.isfile(src) and not os.path.isfile(os.path.join(want, fn)):
+                        shutil.copy2(src, os.path.join(want, fn))
+                path = os.path.join(want, "ServerHostSettings.json")
+            except OSError:
+                pass
     if "{unturned}" in path:
         m = re.search(r"(?i)\+\w*server/(\S+)", args)
         name = m.group(1) if m else None
@@ -903,6 +941,29 @@ def _json_load(p):
     return lenient_json(text_codec.read(p)[0])
 
 
+def _json_jsonc_save(p, plan) -> bool:
+    """A settings file with comments or trailing commas (valid for the game, not strict JSON): change
+    just the values in its text, as the Settings tab does, so the comments and layout stay. A plain
+    rewrite dropped every comment. False when the file is strict JSON (or the change can't be made
+    in place) - then it is written the usual way."""
+    if not os.path.isfile(p):
+        return False
+    from core import text_codec
+    try:
+        json.loads(text_codec.read(p)[0])
+        return False
+    except ValueError:
+        pass
+    try:
+        from core import config_forms
+        safe_write.backup(p)
+        config_forms._save_jsonc(p, plan)
+        return True
+    except Exception as e:
+        print("[WARN] keeping the comments in %s didn't work (%s) - writing it plainly" % (os.path.basename(p), e))
+        return False
+
+
 def _json_save(p, data):
     from core import text_codec
     enc = None
@@ -970,7 +1031,8 @@ def first_json(srv: dict):
     name = str(srv.get("name") or "Tofu server")
     if app == "2465200":             # Sons of the Forest stops after writing its own default
         port = int(srv.get("port") or 8766)
-        return {"IpAddress": "0.0.0.0", "GamePort": port, "QueryPort": 27016, "BlobSyncPort": 9700,
+        step = port - 8766 if 0 < port - 8766 < 1000 else 0   # a second server's query and blob ports move with it
+        return {"IpAddress": "0.0.0.0", "GamePort": port, "QueryPort": 27016 + step, "BlobSyncPort": 9700 + step,
                 "ServerName": name, "MaxPlayers": 8, "Password": "", "LanOnly": False, "SaveSlot": 1,
                 "SaveMode": "Continue", "GameMode": "Normal", "SaveInterval": 600, "IdleDayCycleSpeed": 0.0,
                 "IdleTargetFramerate": 5, "ActiveTargetFramerate": 60, "LogFilesEnabled": False,
@@ -1354,7 +1416,18 @@ def _where(srv, where):
     if where[0] == "launch" and where[1] == "{maxplayers}":      # CS2 wants -maxplayers, srcds +maxplayers
         cs2 = str(srv.get("appId") or "") == "730"
         return ("launch", "-maxplayers" if cs2 else "+maxplayers", " ")
+    if where[0] == "launch" and where[1] == "-players" and _terraria(srv) \
+            and re.search(r"(?i)(^|\s)-maxplayers\b", srv.get("launchArgs") or ""):
+        # Terraria takes either: the Startup form writes -maxplayers, Quick Settings -players. One line
+        # with both showed two numbers, and the game used -players. The one on the line is used.
+        return ("launch", "-maxplayers", " ")
     return where
+
+
+def _terraria(srv) -> bool:
+    exe = str(srv.get("executable") or "").replace("\\", "/").rsplit("/", 1)[-1].lower()
+    return str(srv.get("appId") or "") in ("105600", "1281930") or exe in (
+        "terrariaserver.exe", "terrariaserver", "tshock.server.exe", "tmodloaderserver.exe", "start-tmodloaderserver.bat")
 
 
 def read_value(srv, where):
@@ -1472,7 +1545,11 @@ def write_value(srv, where, value, typ):
         sep = where[2]
         name = where[1]
         prefix = "--" if name.startswith("--") else (name[0] if name[0] in "+-" else "-")
-        return ("args", set_arg(args, name, value if value != "" else None, sep=sep, prefix=prefix))
+        out = set_arg(args, name, value if value != "" else None, sep=sep, prefix=prefix)
+        if _terraria(srv) and name.lower() in ("-players", "-maxplayers"):
+            other = "-maxplayers" if name.lower() == "-players" else "-players"
+            out = set_arg(out, other, None, sep=" ", prefix="-")        # one player limit on the line
+        return ("args", out)
     if kind == "ark_url":
         key = where[1]
         from core import game_defaults as _gd
@@ -1622,9 +1699,12 @@ def write_value(srv, where, value, typ):
         else:
             v = value
         cur[parts[-1]] = v
+        plan = [({"id": json.dumps(parts)}, v, str(v))]
         if where[1] == "{tshock}" and where[2] == "Settings.ServerName":
             cur["UseServerName"] = bool(str(value))          # TShock shows the world's name otherwise
-        _json_save(path, data)
+            plan.append(({"id": json.dumps(parts[:-1] + ["UseServerName"])}, bool(str(value)), ""))
+        if not _json_jsonc_save(path, plan):
+            _json_save(path, data)
         if where[1] == "{tshock}" and where[2] == "Settings.MaxSlots":
             args = srv.get("launchArgs") or ""                # -maxplayers on the launch line wins
             for flag in ("maxplayers", "players"):

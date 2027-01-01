@@ -72,6 +72,30 @@ class AsaLaunch(Writer):
         return "the cluster's mod list (-mods=)" if srv.get("clusterId") else "launch options (-mods=)"
 
 
+ASE_STEAMCMD = os.path.join("Engine", "Binaries", "ThirdParty", "SteamCMD", "Win64", "steamcmd.exe")
+
+
+def ensure_ase_steamcmd(mgr, srv) -> str:
+    """ARK: Survival Evolved downloads its mods itself with -automanagedmods, but only with a
+    steamcmd.exe inside the server folder at Engine\\Binaries\\ThirdParty\\SteamCMD\\Win64. Nothing
+    put it there, so on Windows the server started without its mods. Tofu copies its own
+    SteamCMD in (it updates itself on its first run). Returns a note when it did, or "" ."""
+    dest = os.path.join(srv.get("directory") or "", ASE_STEAMCMD)
+    if not srv.get("directory") or os.path.isfile(dest):
+        return ""
+    try:
+        src = mgr._steamcmd_path(download=False)      # never a download from here
+    except Exception:
+        src = ""
+    if not src or not os.path.isfile(src):
+        return ("ARK downloads its mods with SteamCMD from %s, and it isn't there. Use Update (or Install) "
+                "once so Tofu gets SteamCMD, then start again." % os.path.dirname(dest))
+    import shutil
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    shutil.copy2(src, dest)
+    return "Put SteamCMD where ARK looks for it, so the server downloads its mods when it starts."
+
+
 class ArkSeIni(Writer):
     def _path(self, srv):
         return os.path.join(srv.get("directory") or "", "ShooterGame", "Saved", "Config", "WindowsServer",
@@ -87,6 +111,13 @@ class ArkSeIni(Writer):
         args = srv.get("launchArgs") or ""
         if ids and "-automanagedmods" not in args.lower():
             self._save_args(srv, add_flag(args, "-automanagedmods"))
+        if ids:
+            try:
+                n = ensure_ase_steamcmd(self.mgr, srv)
+                if n.startswith("ARK downloads"):
+                    return n
+            except OSError as e:
+                return "Couldn't put SteamCMD where ARK looks for it (%s); the mods won't download." % e
         return None
 
     def where(self, srv):
@@ -153,8 +184,17 @@ class PzIni(Writer):
         ws = [x for x in (ini_get(p, None, "WorkshopItems") or [""])[-1].split(";") if x.strip()]
         mods = [x for x in (ini_get(p, None, "Mods") or [""])[-1].split(";") if x.strip()]
         items = [{"id": w.strip(), "mod_ids": []} for w in ws if w.strip().isdigit()]
-        if items and mods:
-            items[0]["mod_ids_unassigned"] = mods   # can't tell which item they belong to
+        left = list(mods)
+        for i in items:
+            # match each Mod ID already on the line to the item whose files hold it
+            try:
+                own = [m for m in self.found_mod_ids(srv, i["id"]) if m in left]
+            except Exception:
+                own = []
+            i["mod_ids"] = own
+            left = [m for m in left if m not in own]
+        if items and left:
+            items[0]["mod_ids_unassigned"] = left   # can't tell which item they belong to: kept as they are
         return items
 
     def found_mod_ids(self, srv, item_id) -> List[str]:
@@ -162,10 +202,13 @@ class PzIni(Writer):
         out = []
         if os.path.isdir(base):
             for d in sorted(os.listdir(base)):
-                mi = os.path.join(base, d, "mod.info")
-                for line in _read_lines(mi):
-                    if line.lower().startswith("id="):
-                        out.append(line.split("=", 1)[1].strip())
+                # Build 41 keeps mod.info in mods/<x>/, Build 42 in mods/<x>/42/ (beside common/)
+                for mi in (os.path.join(base, d, "mod.info"), os.path.join(base, d, "42", "mod.info")):
+                    got = next((l.split("=", 1)[1].strip() for l in _read_lines(mi)
+                                if l.lower().startswith("id=")), "")
+                    if got:
+                        if got not in out:
+                            out.append(got)
                         break
         return out
 
@@ -175,10 +218,12 @@ class PzIni(Writer):
             return ("The server's settings file (%s) doesn't exist yet. Tofu keeps your list: start the "
                     "server once so the game makes the file, and Tofu adds the mods before the next start." % p)
         on = [i for i in items if i.get("enabled", True)]
-        mods = dedupe(m for i in on for m in (i.get("mod_ids") or []))
+        # Mod IDs that were on the server's line before Tofu knew which item they belong to stay on it
+        # (adding one mod used to leave only the new one, and the world loaded without the others)
+        mods = dedupe(m for i in on for m in (list(i.get("mod_ids") or []) + list(i.get("mod_ids_unassigned") or [])))
         ini_set(p, None, "WorkshopItems", ";".join(i["id"] for i in on))
         ini_set(p, None, "Mods", ";".join(mods))
-        missing = [i["id"] for i in on if not i.get("mod_ids")]
+        missing = [i["id"] for i in on if not i.get("mod_ids") and not i.get("mod_ids_unassigned")]
         if missing:
             return ("No Mod ID yet for %s - the server downloads them on its next start, then Tofu "
                     "fills them in (or type them in)." % ", ".join(missing))
@@ -690,9 +735,14 @@ class IdListBackend:
         for n, i in enumerate(items):
             d = info.get(i["id"]) or {}
             if pz and not i.get("mod_ids"):
-                found = self.writer.found_mod_ids(srv, i["id"])
-                if found:
-                    i["mod_ids"] = found
+                kept = {m for x in items for m in (x.get("mod_ids_unassigned") or [])}
+                found = [m for m in self.writer.found_mod_ids(srv, i["id"])]
+                if found and not (set(found) & kept):
+                    # an item with several Mod IDs often ships variants that can't run together
+                    # (Brita and Brita_NoSound): only the first is switched on; the rest are named
+                    i["mod_ids"] = found[:1]
+                    if len(found) > 1:
+                        i["mod_id_choices"] = found
                     changed = True
             if d.get("name") and i.get("name") != d["name"] and self.p.get("site") != "reforger":
                 i["name"] = d["name"]
@@ -700,7 +750,12 @@ class IdListBackend:
             mods.append({"key": i["id"], "id": i["id"], "name": i.get("name") or d.get("name") or i["id"],
                          "version": i.get("version") or "", "enabled": i.get("enabled", True), "order": n + 1,
                          "url": d.get("url") or self._url(i["id"]), "size": d.get("size") or 0,
-                         "mod_ids": i.get("mod_ids"), "summary": d.get("summary")})
+                         "mod_ids": i.get("mod_ids"), "summary": d.get("summary"),
+                         "mod_id_note": ("This item has %d Mod IDs (%s). Tofu turned on %s; type others after the "
+                                  "Workshop ID if you want them." % (len(i["mod_id_choices"]),
+                                                                    ", ".join(i["mod_id_choices"]),
+                                                                    (i.get("mod_ids") or ["none"])[0])
+                                  if len(i.get("mod_id_choices") or []) > 1 else "")})
         if changed and isinstance(srv.get("modList"), list):
             servers = self.mgr.load_servers()
             for s in servers:

@@ -239,7 +239,7 @@ body.member .mgr-only,body.member .op-wide{display:none!important}
   <img src="/logo.png" alt="" class="logo" onerror="this.remove()"><h1>Tofu Server Manager</h1>
   <span class="sp"></span>
   <div class="chip" id="me"><span class="av"></span><span><span id="me-name">…</span><br><span class="role" id="me-role"></span></span></div>
-  <button class="ghost" onclick="location.href='/logout'">Log out</button>
+  <form method="post" action="/logout" style="display:inline"><button class="ghost" type="submit">Log out</button></form>
 </header>
 <main>
   <div class="headrow"><h2>Your servers</h2><button class="ghost op-wide" onclick="openHost()" style="margin-right:8px">Server PC</button><button class="ghost op-wide" onclick="openPorts()" style="margin-right:8px">Ports</button><button class="primary mgr-only" onclick="openAdd()">+ Add Server</button></div>

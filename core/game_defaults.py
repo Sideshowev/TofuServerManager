@@ -184,8 +184,8 @@ def required(srv: dict) -> Tuple[str, List[str]]:
             notes.append('a world called "Tofu" (made on the first start)')
         if not _value(args, "-port"):
             args = _set(args, "-port", str(srv.get("port") or 7777))
-        if not _value(args, "-players") and not _value(args, "-maxplayers"):
-            args = _set(args, "-players", "8")
+        if not _value(args, "-players") and not _value(args, "-maxplayers") and not _value(args, "-config"):
+            args = _set(args, "-maxplayers", "8")  # as the Startup form writes it; with -config, its maxplayers= line counts (the line would win)
         if _exe(srv) == "start-tmodloaderserver.bat" and not _has(args, "-nosteam") \
                 and not _has(args, "-steam"):
             # its start file otherwise stops to ask whether to use Steam
@@ -349,6 +349,24 @@ def _stationeers(srv: dict, args: str):
 # startdedicated.bat names a file in the server folder; Tofu does the same and shows it in its
 # console (core/game_log.py). Relative, so it still fits when the server folder is moved.
 OWN_LOG = {"294420": os.path.join("logs", "output_log_dedi.txt")}       # 7 Days to Die
+
+
+SEVEN_DAYS_PROGRAMS = ("7DaysToDieServer.exe", "7DaysToDieServer.x86_64")
+
+
+def seven_days_direct(srv: dict, exe: str) -> str:
+    """For 7 Days to Die set to start through a .bat/.cmd/.sh file (its startdedicated.bat): the
+    game's own program beside it, to start instead. "" for anything else."""
+    if str(srv.get("appId") or "") != "294420" or not exe:
+        return ""
+    if os.path.splitext(exe)[1].lower() not in (".bat", ".cmd", ".sh"):
+        return ""
+    folder = os.path.dirname(exe) or (srv.get("directory") or "")
+    for name in SEVEN_DAYS_PROGRAMS:
+        p = os.path.join(folder, name)
+        if os.path.isfile(p):
+            return p
+    return ""
 
 
 def own_log(srv: dict) -> str:
@@ -608,6 +626,20 @@ def new_server_args(srv: dict, others: list) -> str:
         while name.lower() in used:
             name, i = "%s%d" % (base, i), i + 1
         args = ("%s -servername %s" % (args, name)).strip()
+    if str(srv.get("appId") or "") == "896660" and srv.get("directory") and not _either(args, "-savedir"):
+        # Valheim keeps every server's worlds (and admin/ban lists) in one folder per Windows user,
+        # told apart only by the world's name, and Tofu names every world "Dedicated": a second
+        # server loaded and overwrote the first one's world. A new server keeps its own in its folder
+        # - unless the shared folder already holds this world and no other Tofu server uses it
+        # (then it is the owner's own world, added here).
+        from core.save_places import _valheim
+        world = _either(args, "-world") or "Dedicated"
+        shared = _valheim(srv["directory"], "-world %s" % world)[0]
+        others_there = any(str(o.get("appId") or "") == "896660" and not _either(o.get("launchArgs") or "", "-savedir")
+                           and (_either(o.get("launchArgs") or "", "-world") or "Dedicated").lower() == world.lower()
+                           for o in others or [] if o.get("id") != srv.get("id"))
+        if others_there or not os.path.isfile(shared):
+            args = ('%s -savedir "%s"' % (args, os.path.join(srv["directory"], "save"))).strip()
     if (srv.get("type") or "") == "vintage-story" and srv.get("directory") \
             and not _either(args, "--dataPath"):
         # Without --dataPath every Vintage Story server on the PC (and the owner's own game)

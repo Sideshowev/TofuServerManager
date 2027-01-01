@@ -251,6 +251,8 @@ class ModsPanel(ctk.CTkFrame):
             bits.append("server-only")
         if m.get("mod_ids") is not None and "mod_ids" in (caps.get("fields") or []):
             bits.append("Mod IDs: " + (", ".join(m["mod_ids"]) if m["mod_ids"] else "not known yet"))
+        if m.get("mod_id_note"):
+            bits.append(m["mod_id_note"])
         if m.get("size"):
             bits.append(_mb(m["size"]))
         if m.get("id") and m.get("id") != m.get("name"):

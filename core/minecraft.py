@@ -343,7 +343,9 @@ def launch_command(srv: dict, exe: str, arg_string: str, windows=None):
         return None
     java = resolve_java(srv)
     extra = (srv.get("javaArgs") or "").strip()
-    args = (arg_string or "").strip() or "nogui"
+    args = (arg_string or "").strip()
+    if not re.search(r"(?i)(^|\s)-{0,2}nogui(\s|$)", args):
+        args = (args + " nogui").strip()    # any other option used to drop it, and a server window opened
     parts = [java] + memory_args(srv)
     if win:
         cmd = subprocess.list2cmdline(parts)

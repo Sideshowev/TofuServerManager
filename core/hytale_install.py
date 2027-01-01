@@ -224,7 +224,7 @@ def unpack_game(zip_path: str, directory: str, progress=None) -> dict:
         for k, info in enumerate(infos):
             name = info.filename.replace("\\", "/").lstrip("/")
             dest = os.path.realpath(os.path.join(directory, name))
-            if not dest.startswith(root + os.sep):
+            if not dest.startswith(root.rstrip("\\/") + os.sep):     # (a drive root, D:\, ends in one already)
                 continue
             if _protected(name) and os.path.exists(dest):
                 kept += 1
@@ -257,7 +257,10 @@ def install(srv: dict, base: str, progress, popen=subprocess.Popen, java=None) -
     except Exception as e:
         notes.append("Java %d is still needed: %s" % (hytale.JAVA, e))
     exe = ensure_downloader(base, progress)
-    out_zip = os.path.join(tool_dir(base), GAME_ZIP)
+    # one download file per server: two Hytale installs at once removed each other's download
+    import hashlib
+    tag = hashlib.sha1(os.path.normcase(os.path.abspath(directory)).encode("utf-8", "replace")).hexdigest()[:10]
+    out_zip = os.path.join(tool_dir(base), GAME_ZIP.replace(".zip", "_%s.zip" % tag))
     progress("starting Hytale's downloader", 1)
     res = run_downloader(exe, out_zip, progress, popen=popen)
     try:

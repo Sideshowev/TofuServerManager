@@ -75,16 +75,39 @@ def starting_for(rec: dict, started: Optional[float], now: Optional[float] = Non
     return up
 
 
-def _console_since_start(path: str) -> str:
+_MARKERS = ("==== Tofu: starting", "==== BaoBun: starting")
+_FIRST_LOOK = 32 * 1024 * 1024      # how far back the first look goes for this run's start line
+_seen = {}                           # (server id, started_at) -> how far this run's console was read
+
+
+def _console_since_start(path: str, key=None) -> str:
+    """This run's console text not read yet. Each look only read the last 256 KB before, so a game
+    that wrote more than that after its "up" line between two looks (7 Days to Die with big mods)
+    was never marked up. Now each look carries on where the last one stopped."""
     try:
         with open(path, "rb") as f:
             f.seek(0, 2)
             size = f.tell()
-            f.seek(max(0, size - _SCAN_BYTES))
-            text = f.read().decode("utf-8", "replace")
+            pos = _seen.get(key) if key is not None else None
+            if pos is None or pos > size:
+                # first look at this run: go back until its start line is found
+                start, text = size, ""
+                while start > 0 and size - start < _FIRST_LOOK:
+                    start = max(0, start - _SCAN_BYTES)
+                    f.seek(start)
+                    text = f.read(size - start).decode("utf-8", "replace")
+                    if any(m in text for m in _MARKERS):
+                        break
+            else:
+                f.seek(max(0, pos - 4096))          # a line split across two looks is read whole
+                text = f.read(size - max(0, pos - 4096)).decode("utf-8", "replace")
     except OSError:
         return ""
-    i = max(text.rfind("==== Tofu: starting"), text.rfind("==== BaoBun: starting"))
+    if key is not None:
+        if len(_seen) > 500:
+            _seen.clear()
+        _seen[key] = size
+    i = max(text.rfind(m) for m in _MARKERS)
     return text[i:] if i >= 0 else text
 
 
@@ -101,7 +124,7 @@ def note(mgr, server_id: str, answered: bool, now: Optional[float] = None) -> bo
         srv = mgr.get_server(server_id) or {}
         path = os.path.join(srv.get("directory") or "", "logs", "tofusm-%s.log" % server_id)
         if os.path.isfile(path) and os.path.getmtime(path) >= float(started) - 1 \
-                and READY_RX.search(_console_since_start(path)):
+                and READY_RX.search(_console_since_start(path, (server_id, started))):
             how = "log"
     if how is None:
         return False

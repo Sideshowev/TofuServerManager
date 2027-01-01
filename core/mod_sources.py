@@ -107,7 +107,7 @@ PROFILES = {
                   "note": "Mods must match the server's loader and Minecraft version (set below if "
                           "Tofu can't tell). Players need the same client mods (not for plugins)."},
     # --- plain folders ---------------------------------------------------------------
-    "294420": {"name": "7 Days to Die", "source": "folder", "folder": "Mods", "label": "Mods folder",
+    "294420": {"name": "7 Days to Die", "source": "folder", "folder": "Mods", "label": "Mods folder", "marker": "ModInfo.xml",
                "note": "Install modlets by URL (zip) or copy them into the Mods folder. Server-side-only "
                        "modlets don't need players to install anything."},
     "2394010": {"name": "Palworld", "source": "folder", "folder": "Pal/Content/Paks/~mods", "label": "Pak mods folder",

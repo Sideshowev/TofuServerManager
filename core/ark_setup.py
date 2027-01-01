@@ -242,6 +242,21 @@ def create(mgr, directory: str, cluster_id: str, maps: List[str], custom_maps: O
     except Exception:
         pass
     note = "Created %d map%s in cluster %s." % (len(made), "" if len(made) == 1 else "s", p["cluster"])
+    shared_note = ""
+    try:
+        # maps in more than one install folder keep uploads apart unless they share one cluster
+        # folder; set it now, before anyone uploads, pointing at the first install's own folder so the
+        # uploads already made there stay where they are
+        from core import ark_cluster
+        if made and not mgr.get_cluster_settings(p["cluster"]).get("clusterDir"):
+            sc = ark_cluster.scope(mgr, made[0]["id"])
+            if len(sc.get("installs") or []) > 1:
+                ark_cluster.fix(mgr, made[0]["id"], "cluster_dir", user=user)
+                shared_note = (" Every map keeps uploads in %s, so creatures and items move between "
+                               "the install folders." % mgr.get_cluster_settings(p["cluster"]).get("clusterDir"))
+    except Exception as e:
+        print("[WARN] shared cluster folder: %s" % e)
+    note += shared_note
     if not p["installed"]:
         note += " Download the ARK server files into the folder before starting them."
     if p["ports_to_forward"]:

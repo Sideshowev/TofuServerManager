@@ -3263,7 +3263,7 @@ class HytaleInstallTests(unittest.TestCase):
         self.assertEqual(open(os.path.join(d, "Server", "auth.enc")).read(), "SECRET")
         self.assertFalse(os.path.exists(os.path.join(os.path.dirname(d), "evil.txt")))
         self.assertTrue(hi.server_signed_in(srv))
-        self.assertFalse(os.path.exists(os.path.join(tool, hi.GAME_ZIP)))
+        self.assertEqual([f for f in os.listdir(tool) if f.startswith("_hytale_download")], [])   # cleaned up
 
     def test_failed_download_mentions_signin(self):
         from core import hytale_install as hi

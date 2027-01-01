@@ -70,6 +70,17 @@ class SevenDaysReviewTests(unittest.TestCase):
         keys = [e["key"] for e in config_forms.scan(STOCK.splitlines(), "xmlprop")]
         self.assertEqual(keys, ["ServerName", "ServerPort"])
 
+    def test_a_random_world_goes_into_backups_with_its_save(self):
+        from core import save_places
+        app = Path(tempfile.mkdtemp())
+        (app / "7DaysToDie" / "Saves" / "East Nikazohi Territory" / "MyGame").mkdir(parents=True)
+        (app / "7DaysToDie" / "GeneratedWorlds" / "East Nikazohi Territory").mkdir(parents=True)
+        (app / "7DaysToDie" / "GeneratedWorlds" / "Old Unused World").mkdir(parents=True)
+        with unittest.mock.patch.object(save_places, "appdata", lambda: str(app)):
+            got = save_places._seven_days(str(self.d), "")
+        self.assertEqual(got, [str(app / "7DaysToDie" / "Saves"),
+                               str(app / "7DaysToDie" / "GeneratedWorlds" / "East Nikazohi Territory")])
+
     def test_the_quick_setting_reader_and_writer_use_the_live_line(self):
         from core import quick_settings as Q
         path = self.d / "serverconfig.xml"

@@ -393,6 +393,19 @@ class ModManager:
         """Several mods pasted at once: one per line, or separated by spaces (or commas
         for plain number lists like 123,456)."""
         text = str(ref or "").strip()
+        if writer == "pz_ini":
+            # Project Zomboid Mod IDs can hold spaces ("123:Better Sorting"): one mod per line, or a new
+            # mod where a Workshop ID or link starts; words after "ID:" stay with that mod
+            lines = [l.strip() for l in text.splitlines() if l.strip()]
+            if len(lines) > 1:
+                return lines
+            out = []
+            for p in [p for p in re.split(r"\s+", text) if p]:
+                if out and ":" in out[-1] and not re.match(r"^(\d{5,}|https?://)", p):
+                    out[-1] += " " + p
+                else:
+                    out.append(p)
+            return out or [text]
         parts = [p for p in re.split(r"\s+", text) if p]
         out = []
         for p in parts:
@@ -408,7 +421,7 @@ class ModManager:
         if not be.caps().get("add"):
             raise ModError(prof.get("note") or "This server has no mod source. Pick one in the options.")
         refs = self.split_refs(ref, prof.get("source"), prof.get("writer", ""))
-        looks = [r for r in refs if re.fullmatch(r"\d{5,}(:[\w;,.-]+)?|https?://\S+|[0-9A-Fa-f]{16}|[\w.]+-[\w.]+", r)]
+        looks = [r for r in refs if re.fullmatch(r"\d{5,}(:[\w;,. -]+)?|https?://\S+|[0-9A-Fa-f]{16}|[\w.]+-[\w.]+", r)]
         if len(refs) > 1 and len(looks) >= 2:
             return self.install_many(server_id, refs, user=user, backup=backup)
         note = self._before_change(server_id, backup and prof.get("source") != "id_list")

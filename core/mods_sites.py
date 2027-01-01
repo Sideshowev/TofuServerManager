@@ -21,7 +21,8 @@ def _folder_list(path: str, enabled: bool, skip=()) -> List[dict]:
     for fn in sorted(os.listdir(path), key=str.lower):
         low = fn.lower()
         # Tofu's own lists and the backups it keeps of them are not mods
-        if fn.startswith(".") or fn in skip or low in skip or low.split(".bak")[0] in skip or low.endswith(".bak"):
+        if fn.startswith(".") or fn in skip or low in skip or low.split(".bak")[0] in skip or low.endswith(".bak") \
+                or low.endswith((".partial", ".tofu-new")):
             continue
         p = os.path.join(path, fn)
         out.append({"key": fn, "id": fn, "name": fn, "enabled": enabled, "size": size_of(p), "version": ""})
@@ -107,8 +108,11 @@ class ThunderstoreBackend:
         seen.add(full)
         pkg = self.package(ns, name)
         latest = pkg["latest"]
-        plugins = self._dirs(srv)[0]
+        plugins, off_dir = self._dirs(srv)[:2]
         dest = os.path.join(plugins, full)
+        if not os.path.isdir(dest) and off_dir and os.path.isdir(os.path.join(off_dir, full)):
+            # a turned-off mod is updated where it is, so it stays off and no old copy is left behind
+            dest = os.path.join(off_dir, full)
         # Download and unpack next to the mod first; the old copy only moves to the
         # trash once the new one is complete, so a failed update keeps the mod working.
         data = http_bytes(latest["download_url"])
@@ -125,6 +129,7 @@ class ThunderstoreBackend:
             os.replace(staging, dest)
         finally:
             shutil.rmtree(staging, ignore_errors=True)
+        self._extras(srv, full, dest, on=(os.path.dirname(dest) == plugins))
         deps_done = []
         have = self.installed(srv)
         for dep in latest.get("dependencies") or []:
@@ -143,7 +148,31 @@ class ThunderstoreBackend:
             r["note"] = " ".join(notes)
         return r
 
+    def _patchers(self, srv, full, on):
+        d = srv.get("directory") or ""
+        return os.path.join(d, "BepInEx", "patchers" if on else "patchers-disabled", os.path.basename(full))
+
+    def _extras(self, srv, full, dest, on):
+        """A package's preloader patchers only load from BepInEx/patchers, and its default config files
+        from BepInEx/config; inside plugins/<package> neither was used."""
+        src = os.path.join(dest, "patchers")
+        if os.path.isdir(src):
+            target = self._patchers(srv, full, on)
+            shutil.rmtree(target, ignore_errors=True)
+            shutil.copytree(src, target)
+        cfg = os.path.join(dest, "config")
+        if os.path.isdir(cfg):
+            out = os.path.join(srv.get("directory") or "", "BepInEx", "config")
+            for root, _dirs, files in os.walk(cfg):
+                for fn in files:
+                    to = os.path.join(out, os.path.relpath(os.path.join(root, fn), cfg))
+                    if not os.path.exists(to):            # the owner's own settings are never overwritten
+                        os.makedirs(os.path.dirname(to), exist_ok=True)
+                        shutil.copy2(os.path.join(root, fn), to)
+
     def remove(self, srv, key):
+        for on in (True, False):
+            shutil.rmtree(self._patchers(srv, key, on), ignore_errors=True)
         for base in self._dirs(srv):
             p = os.path.join(base, os.path.basename(key))
             if os.path.exists(p):
@@ -158,6 +187,12 @@ class ThunderstoreBackend:
         if not os.path.exists(src):
             return {"changed": False}
         move_to(src, on_dir if on else off_dir)
+        pat = self._patchers(srv, key, not on)
+        if os.path.isdir(pat):                      # its patchers go on and off with it
+            target = self._patchers(srv, key, on)
+            shutil.rmtree(target, ignore_errors=True)
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            os.replace(pat, target)
         self.mm._changed(srv["id"])
         return {"changed": True}
 
@@ -200,10 +235,7 @@ class ThunderstoreBackend:
         done, failed = [], []
         for m in todo:
             try:
-                was_on = m["enabled"]
-                self.install(srv, m["key"])
-                if not was_on:
-                    self.set_enabled(srv, m["key"], False)
+                self.install(srv, m["key"])          # updated in place, on or off
                 done.append({"mod": m["name"], "from": m["version"], "to": m.get("latest")})
             except Exception as e:
                 failed.append({"mod": m["name"], "error": str(e)[:200]})
@@ -262,8 +294,13 @@ class ModrinthBackend:
             mcdir = os.path.join(d, "libraries", "net", "minecraft", "server")
             if os.path.isdir(mcdir):
                 cands += os.listdir(mcdir)
+            fab = os.path.join(d, ".fabric", "server")      # Fabric's launcher keeps <version>-server.jar here
+            if os.path.isdir(fab):
+                cands += os.listdir(fab)
             for n in cands:
-                m = re.search(r"(?<![\d.])(1\.\d{1,2}(?:\.\d{1,2})?)(?![\d.])", n)
+                # Fabric's launcher is fabric-server-mc.1.21.1-loader...: the version comes after "mc."
+                m = (re.search(r"(?i)(?:^|[-_])mc\.(1\.\d{1,2}(?:\.\d{1,2})?)(?![\d])", n)
+                     or re.search(r"(?<![\d.])(1\.\d{1,2}(?:\.\d{1,2})?)(?![\d.])", n))
                 if m:
                     version = m.group(1)
                     break
@@ -643,6 +680,25 @@ class UModBackend:
 # --------------------------------------------------------------------------- #
 # a plain mods folder
 # --------------------------------------------------------------------------- #
+def _rezip(data: bytes, prefix: str, only: str = "") -> bytes:
+    """The part of a zip under prefix (and, with only, under prefix + only), as a zip of its own
+    with prefix taken off the names."""
+    import io
+    import zipfile
+    src = zipfile.ZipFile(io.BytesIO(data))
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as out:
+        for info in src.infolist():
+            n = info.filename
+            if not n.startswith(prefix) or n.endswith("/"):
+                continue
+            rel = n[len(prefix):]
+            if not rel or (only and not rel.startswith(only)):
+                continue
+            out.writestr(rel, src.read(info))
+    return buf.getvalue()
+
+
 class FolderBackend:
     def __init__(self, mm, profile):
         self.mm, self.mgr, self.p = mm, mm.mgr, profile
@@ -733,6 +789,31 @@ class FolderBackend:
             if not files:
                 raise ModError("That zip is empty.")
             roots = {n.split("/", 1)[0] for n in files}
+            # a zip with one wrapper folder named like the mods folder itself ("Mods/BiggerBackpack/...")
+            # went in as Mods/Mods/...: the game never read it, and the next such zip threw the first out
+            if len(roots) == 1 and all("/" in n for n in files) \
+                    and next(iter(roots)).lower() == os.path.basename(os.path.normpath(on)).lower():
+                return self._place(srv, name, _rezip(data, next(iter(roots)) + "/"))
+            marker = str(self.p.get("marker") or "").lower()
+            if marker and not any("/" not in n and n.lower() == marker for n in files):
+                # the game reads each mod folder that holds this file (7 Days to Die: Mods/*/ModInfo.xml);
+                # install each such folder as its own mod, wherever it sits in the zip
+                dirs = sorted({n.rsplit("/", 1)[0] for n in files
+                               if "/" in n and n.rsplit("/", 1)[1].lower() == marker})
+                dirs = [x for x in dirs if not any(x != y and x.startswith(y + "/") for y in dirs)]
+                if dirs and not (len(dirs) == 1 and "/" not in dirs[0]):
+                    done, notes = [], []
+                    for x in dirs:
+                        parent = x.rsplit("/", 1)[0] + "/" if "/" in x else ""
+                        sub = _rezip(data, parent, only=x.rsplit("/", 1)[-1] + "/")
+                        r = self._place(srv, x.rsplit("/", 1)[-1] + ".zip", sub)
+                        done.append(r["installed"])
+                        if r.get("note"):
+                            notes.append(r["note"])
+                    out = {"installed": ", ".join(done)}
+                    if notes:
+                        out["note"] = notes[-1]
+                    return out
             merge = {r.lower() for r in self.p.get("merge_roots") or ()}
             if merge and all("/" in n for n in files) and {r.lower() for r in roots} <= merge:
                 return self._merge(srv, name, data, roots)
@@ -752,13 +833,38 @@ class FolderBackend:
                         p = os.path.join(staging, fn)
                         shutil.rmtree(p, ignore_errors=True) if os.path.isdir(p) else os.remove(p)
                 if target is None:
+                    # loose files: every old one is moved aside first, and if one can't be (the server has
+                    # it open) the rest go back - a half-replaced mod of old and new files doesn't load
+                    names = sorted(os.listdir(staging))
+                    hold = os.path.join(on, ".tofu-old-" + safe_name(stem, "mod"))
+                    shutil.rmtree(hold, ignore_errors=True)
+                    os.makedirs(hold, exist_ok=True)
+                    moved = []
+                    try:
+                        for fn in names:
+                            dest = os.path.join(on, fn)
+                            if os.path.exists(dest):
+                                os.replace(dest, os.path.join(hold, fn))
+                                moved.append(fn)
+                    except OSError as e:
+                        for fn in moved:
+                            try:
+                                os.replace(os.path.join(hold, fn), os.path.join(on, fn))
+                            except OSError:
+                                pass
+                        shutil.rmtree(hold, ignore_errors=True)
+                        raise ModError("%s is in use (%s) - stop the server and try again. Nothing was changed."
+                                       % (fn, e.strerror or e))
                     tops = []
-                    for fn in sorted(os.listdir(staging)):
-                        dest = os.path.join(on, fn)
-                        if os.path.exists(dest):
-                            move_to(dest, self.mm.trash(srv["id"]))
-                        os.replace(os.path.join(staging, fn), dest)
+                    for fn in names:
+                        os.replace(os.path.join(staging, fn), os.path.join(on, fn))
                         tops.append(fn)
+                    for fn in moved:                  # the old copies go to the trash, as before
+                        try:
+                            move_to(os.path.join(hold, fn), self.mm.trash(srv["id"]))
+                        except OSError:
+                            pass
+                    shutil.rmtree(hold, ignore_errors=True)
                 else:
                     if os.path.exists(target):       # an older copy: kept in the trash, not mixed in
                         move_to(target, self.mm.trash(srv["id"]))
@@ -768,10 +874,29 @@ class FolderBackend:
                 shutil.rmtree(staging, ignore_errors=True)
         else:
             dest = os.path.join(on, name)
-            if os.path.exists(dest):
-                move_to(dest, self.mm.trash(srv["id"]))
-            with open(dest, "wb") as f:
-                f.write(data)
+            part = dest + ".partial"          # written whole first: a full disk never leaves half a mod
+            try:
+                with open(part, "wb") as f:
+                    f.write(data)
+            except OSError:
+                try:
+                    os.remove(part)
+                except OSError:
+                    pass
+                raise
+            try:
+                if os.path.exists(dest):
+                    move_to(dest, self.mm.trash(srv["id"]))
+                os.replace(part, dest)
+            except (OSError, ModError) as e:
+                try:
+                    os.remove(part)            # no half-done copy left to show up as a mod
+                except OSError:
+                    pass
+                if isinstance(e, ModError):
+                    raise
+                raise ModError("%s is in use (%s) - stop the server and try again. Nothing was changed."
+                               % (name, e.strerror or e))
             tops = [name]
         self.mm._changed(srv["id"])
         r = {"installed": ", ".join(tops)}

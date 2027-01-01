@@ -870,12 +870,24 @@ def preflight(mgr, srv: dict) -> List[str]:
         return []
     want = cluster_mods(mgr, cid)
     args = srv.get("launchArgs") or ""
+    changed = []
+    shared = st.get("clusterDir")
+    if shared and _norm(flag(args, "ClusterDirOverride") or "") != _norm(shared):
+        # a map added after the cluster got its shared uploads folder started without it, so what was
+        # uploaded on the other maps wasn't there to download
+        servers = mgr.load_servers()
+        for s in servers:
+            if s.get("id") == srv.get("id"):
+                s["launchArgs"] = set_flag(s.get("launchArgs") or "", "ClusterDirOverride", shared)
+                srv["launchArgs"] = args = s["launchArgs"]
+        mgr.save_servers(servers)
+        changed.append("shared cluster folder put on it")
     if map_mods(srv) == wanted_here(srv, want) and (flag(args, "clusterid") or "") == cid:
-        return []
+        return changed
     mgr.apply_cluster_settings(cid, dict(st))
     fresh = mgr.get_server(srv["id"]) or srv
     srv.update(fresh)
-    return ["mods / cluster ID put back in line with the cluster"]
+    return changed + ["mods / cluster ID put back in line with the cluster"]
 
 
 # --------------------------------------------------------------------------- #

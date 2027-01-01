@@ -108,6 +108,16 @@ def classify(output: str, returncode=None, folder: str = "") -> dict:
     return {"kind": UNKNOWN, "retry": False, "hint": ""}
 
 
+def login_steps(steamcmd: str, user: str = "") -> str:
+    """Where Tofu's own SteamCMD is and what to type there - "run steamcmd.exe by hand" didn't say
+    which of the copies on the PC Tofu uses, and a code typed into another copy doesn't help."""
+    if not steamcmd:
+        return ""
+    who = user.strip() or "<your Steam user name>"
+    return (" Tofu uses %s: open it, type  login %s  and your password, enter the Steam Guard code, "
+            "then type  quit  and try again here." % (steamcmd, who))
+
+
 def workshop_ok(output: str, returncode) -> bool:
     """Did a +workshop_download_item run actually download the item?"""
     low = (output or "").lower()

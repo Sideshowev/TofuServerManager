@@ -86,7 +86,9 @@ SPECS: Dict[str, List[dict]] = {
                _r("rcon", "RCON", 28016, ("launch", "+rcon.port", " "), local=True),
                _r("app", "Rust+ app", 28082, ("launch", "+app.port", " "))],
     "294420": [_r("game", "Game", 26900, ("xml_prop", "{sdtdcfg}", "ServerPort"), span=4, step=10),
-               _r("telnet", "Telnet", 8081, ("xml_prop", "{sdtdcfg}", "TelnetPort"), local=True)],
+               _r("telnet", "Telnet", 8081, ("xml_prop", "{sdtdcfg}", "TelnetPort"), local=True),
+               # the web dashboard (V1.0+): only counted when WebDashboardEnabled is true
+               _r("web", "Web dashboard", 8080, ("xml_prop", "{sdtdcfg}", "WebDashboardPort"), local=True)],
     # Project Zomboid reads DefaultPort / UDPPort from its ini when the launch line doesn't set them
     "380870": [_r("game", "Game", 16261, ("launch", "-port", " "), fallback=("ini", "{pzini}", None, "DefaultPort")),
                _r("udp", "Direct UDP", 16262, ("launch", "-udpport", " "), fallback=("ini", "{pzini}", None, "UDPPort")),
@@ -96,6 +98,10 @@ SPECS: Dict[str, List[dict]] = {
     "minecraft": [_r("game", "Game", 25565, ("ini", "server.properties", None, "server-port")),
                   _r("rcon", "RCON", 25575, ("ini", "server.properties", None, "rcon.port"), local=True)],
     "2278520": [_r("game", "Game", 15637, ("json", "enshrouded_server.json", "queryPort"))],
+    # Sons of the Forest: three UDP ports in dedicatedserver.cfg, each needs its own per server
+    "2465200": [_r("game", "Game", 8766, ("json", "{sotf}", "GamePort")),
+                _r("query", "Query", 27016, ("json", "{sotf}", "QueryPort")),
+                _r("blob", "Blob sync", 9700, ("json", "{sotf}", "BlobSyncPort"))],
     "1829350": [_r("game", "Game", 9876, ("json", "{vrising}", "Port")),
                 _r("query", "Query", 9877, ("json", "{vrising}", "QueryPort")),
                 _r("rcon", "RCON", 25575, ("json", "{vrising}", "Rcon.Port"), local=True)],
@@ -422,6 +428,13 @@ def usage(mgr, exclude: Optional[str] = None, only_running: bool = False) -> Dic
 def _switched_off(srv: dict, row: dict) -> bool:
     """An RCON port while RCON is off (Minecraft's enable-rcon=false, Palworld's and Conan's default):
     nothing listens there, so it can't clash with anything and must not stop a start."""
+    if row.get("role") == "web" and str(srv.get("appId") or "") == "294420":
+        try:
+            from core import quick_settings
+            on = quick_settings.read_value(srv, ("xml_prop", "{sdtdcfg}", "WebDashboardEnabled"))
+            return str(on or "").strip().lower() != "true"
+        except Exception:
+            return True
     if row.get("role") != "rcon":
         return False
     try:
