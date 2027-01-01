@@ -654,7 +654,7 @@ class TofuSMAgent:
 
     def _safe_start_now(self, sid):
         self.mgr.maintenance_until = 0
-        self._safe_start(sid)
+        return self._safe_start(sid)
 
     def _safe_start(self, sid):
         try:
@@ -667,6 +667,8 @@ class TofuSMAgent:
                     self.alerts.on_event("start_failed", sid, {"name": server_name, "error": str(e), "when": "boot"})
                 except Exception as err:
                     agent_log(f"[WARN] alert for {sid}: {err}")
+            return False
+        return True
 
     # -- schedules -------------------------------------------------------------
     def _schedule_loop(self):

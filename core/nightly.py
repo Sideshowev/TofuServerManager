@@ -296,6 +296,7 @@ def run(mgr, tracker=None, notify: Optional[Callable[[str, str], None]] = None,
     if still:
         log("[WARN] nightly: still running after stop: %s" % nm(still))
     backups = []
+    not_backed_up = []
     if cfg["backup"]:
         write_state(mgr, phase="backing up")
         for sid in running:
@@ -304,6 +305,9 @@ def run(mgr, tracker=None, notify: Optional[Callable[[str, str], None]] = None,
                 backups.append(sid)
             except Exception as e:
                 log("[WARN] nightly backup of %s failed: %s" % (names.get(sid, sid), e))
+                not_backed_up.append("%s: %s" % (names.get(sid, sid), e))
+        if not_backed_up:
+            tell("\u26A0\uFE0F Nightly backup failed", "\n".join(not_backed_up))
     mods_done = []
     try:
         from core import mod_updates
@@ -342,8 +346,11 @@ def run(mgr, tracker=None, notify: Optional[Callable[[str, str], None]] = None,
     up, failed = [], []
     for sid in p["bring_back"]:
         try:
-            (start or (lambda s: mgr.start_server(s, user="nightly")))(sid)
-            up.append(sid)
+            result = (start or (lambda s: mgr.start_server(s, user="nightly")))(sid)
+            if result is False:
+                failed.append(sid)
+            else:
+                up.append(sid)
         except Exception as e:
             failed.append(sid)
             log("[ERROR] nightly start %s: %s" % (names.get(sid, sid), e))
