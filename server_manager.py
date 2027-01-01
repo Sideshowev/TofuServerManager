@@ -4845,6 +4845,17 @@ class ServerManager:
             pass
         return list(self.DEFAULT_BOOST_PROFILES)
 
+    def _change_boost_profiles(self, name, add=()):
+        """Save the profiles without the one called name, plus add. Waits while the file
+        is in use, then raises OSError."""
+        from core import file_lock, safe_write
+        p = self._boost_profiles_path()
+        with file_lock.held(p):
+            now = safe_write.read_json(str(p), list) or self.list_boost_profiles()
+            profiles = [x for x in now if x.get("name") != name] + list(add)
+            atomic_write_json(p, profiles)
+            return profiles
+
     def save_boost_profile(self, name, settings):
         name = (name or "").strip()
         if not name:
@@ -4853,15 +4864,10 @@ class ServerManager:
         for k in self.BOOST_PROFILE_KEYS:
             if k in settings:
                 clean[k] = str(settings[k])
-        profiles = [p for p in self.list_boost_profiles() if p.get("name") != name]
-        profiles.append({"name": name, "settings": clean})
-        atomic_write_json(self._boost_profiles_path(), profiles)
-        return profiles
+        return self._change_boost_profiles(name, [{"name": name, "settings": clean}])
 
     def delete_boost_profile(self, name):
-        profiles = [p for p in self.list_boost_profiles() if p.get("name") != name]
-        atomic_write_json(self._boost_profiles_path(), profiles)
-        return profiles
+        return self._change_boost_profiles(name)
 
     def _missing_save_folders(self, srv) -> list:
         """Save folders the server's settings name that aren't there (a typo, a moved drive, a game

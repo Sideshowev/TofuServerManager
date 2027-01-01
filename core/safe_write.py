@@ -77,9 +77,10 @@ def patient(path: str, action):
     raise FileBusy(path, last)
 
 
-def read_json(path: str) -> dict:
-    """The dict in a JSON file Tofu is about to change: {} when there is no file or it is damaged. Waits while
-    another program holds the file, then raises OSError: taken for empty, the next save would wipe the rest."""
+def read_json(path: str, kind=dict):
+    """The dict (or the list, with kind=list) in a JSON file Tofu is about to change: an empty one when there
+    is no file or it is damaged. Waits while another program holds the file, then raises OSError: taken for
+    empty, the next save would wipe the rest."""
     def read():
         with open(path, encoding="utf-8") as f:
             return json.load(f)
@@ -87,8 +88,8 @@ def read_json(path: str) -> dict:
     try:
         data = patient(path, read)
     except (FileNotFoundError, ValueError):
-        return {}
-    return data if isinstance(data, dict) else {}
+        return kind()
+    return data if isinstance(data, kind) else kind()
 
 
 def backup(path: str, bak: str = None) -> str:

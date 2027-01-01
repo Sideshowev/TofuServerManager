@@ -18,6 +18,7 @@ ten versions under Tofu's runtime folder.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -233,9 +234,13 @@ def list_dir(mgr, sid: str, rel: str = "") -> dict:
         })
     entries.sort(key=lambda x: (not x["dir"], x["name"].lower()))
     parts = split(rel)
+    try:
+        in_trash = len(_trash_index(box))
+    except FileError:          # only a number beside the button: the folder still opens
+        in_trash = 0
     return {"path": join(parts), "parts": parts, "entries": entries, "truncated": truncated,
             "running": _running(mgr, sid), "allow_code": code_ok,
-            "trash": len(_trash_index(box)), "max_upload": MAX_UPLOAD}
+            "trash": in_trash, "max_upload": MAX_UPLOAD}
 
 
 def _decode(raw: bytes):
@@ -332,11 +337,22 @@ def restore_version(mgr, sid: str, rel: str, version_id: str, user: str = "api")
 def _trash_index(box: Box) -> list:
     p = os.path.join(box.trash, "index.json")
     try:
-        with open(p, encoding="utf-8") as f:
-            data = json.load(f)
-        return data if isinstance(data, list) else []
-    except (OSError, ValueError):
-        return []
+        return safe_write.read_json(p, list)
+    except OSError:
+        raise FileError("The trash list is in use by another program. Try again in a moment.", "io") from None
+
+
+def _trash_turn(box: Box):
+    """One change to the trash at a time: two deletes at once must both stay in its list. The lock file is
+    kept with Tofu's own files, not in the server's folder; servers that share a folder share it."""
+    from core import file_lock
+    d = Path(box.mgr.config_path.parent) / "runtime"
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        pass
+    where = hashlib.sha1(os.path.normcase(_real(box.root)).encode("utf-8", "replace")).hexdigest()[:16]
+    return file_lock.held(d / ("trash_" + where))
 
 
 def _save_trash_index(box: Box, items: list) -> None:
@@ -369,14 +385,21 @@ def _to_trash(box: Box, full: str, user: str) -> dict:
     tid = time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6]
     is_dir = os.path.isdir(full) and not os.path.islink(full)
     size = None if is_dir else os.path.getsize(full)
-    try:
-        os.replace(full, os.path.join(box.trash, tid))
-    except OSError as e:
-        raise FileError("Couldn't move it to the trash (is the server using it?): %s" % (e.strerror or e), "io")
-    item = {"id": tid, "path": box.rel(full), "dir": is_dir, "size": size, "when": int(time.time()), "by": user}
-    items = _prune_trash(box, _trash_index(box))
-    items.append(item)
-    _save_trash_index(box, items)
+    with _trash_turn(box):
+        # first: a file is only moved when its list can be read
+        items = _prune_trash(box, _trash_index(box))
+        try:
+            os.replace(full, os.path.join(box.trash, tid))
+        except OSError as e:
+            raise FileError("Couldn't move it to the trash (is the server using it?): %s" % (e.strerror or e), "io")
+        item = {"id": tid, "path": box.rel(full), "dir": is_dir, "size": size, "when": int(time.time()), "by": user}
+        items.append(item)
+        try:
+            _save_trash_index(box, items)
+        except OSError as e:
+            os.replace(os.path.join(box.trash, tid), full)
+            raise FileError("Couldn't note it in the trash list, so it was left where it is: %s"
+                            % (e.strerror or e), "io")
     return item
 
 
@@ -401,8 +424,10 @@ def trash_restore(mgr, sid: str, item_id: str, user: str = "api") -> dict:
         while os.path.lexists("%s (restored %d)%s" % (stem, n, ext)):
             n += 1
         dest = "%s (restored %d)%s" % (stem, n, ext)
-    os.replace(held, dest)
-    _save_trash_index(box, [i for i in items if i.get("id") != item_id])
+    with _trash_turn(box):
+        left = [i for i in _trash_index(box) if i.get("id") != item_id]
+        os.replace(held, dest)
+        _save_trash_index(box, left)
     _audit(mgr, "file_restore", sid, user, path=box.rel(dest))
     return {"restored": box.rel(dest)}
 

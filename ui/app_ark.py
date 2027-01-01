@@ -458,7 +458,11 @@ class ArkDialogsMixin:
                     settings[key] = "True" if var.get() else "False"
                 else:
                     settings[key] = str(var.get()).strip()
-            self.manager.save_boost_profile(name, settings)
+            try:
+                self.manager.save_boost_profile(name, settings)
+            except OSError as e:
+                messagebox.showerror("Boost profile", "Couldn't change the profiles: %s" % e)
+                return
             profile_combo.configure(values=["(saved profiles)"] + [p["name"] for p in self.manager.list_boost_profiles()])
             self._toast("Boost profile", "Saved profile " + name + ".")
 
@@ -467,7 +471,11 @@ class ArkDialogsMixin:
             if not name or name.startswith("("):
                 messagebox.showwarning("Boost profile", "Choose a saved profile to delete.")
                 return
-            self.manager.delete_boost_profile(name)
+            try:
+                self.manager.delete_boost_profile(name)
+            except OSError as e:
+                messagebox.showerror("Boost profile", "Couldn't change the profiles: %s" % e)
+                return
             profile_var.set("")
             profile_combo.configure(values=["(saved profiles)"] + [p["name"] for p in self.manager.list_boost_profiles()])
             self._toast("Boost profile", "Deleted " + name + ".")
