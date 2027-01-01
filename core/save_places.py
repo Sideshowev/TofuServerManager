@@ -75,6 +75,8 @@ def _seven_days(d, args) -> List[str]:
     try:
         with open(cfg, encoding="utf-8", errors="replace") as f:
             text = f.read()
+        from core.xml_comments import blank
+        text = blank(text)
         for prop in ("SaveGameFolder", "UserDataFolder"):
             m = re.search(r'(?i)<property\s+name="%s"\s+value="([^"]+)"' % prop, text)
             if m and m.group(1).strip():

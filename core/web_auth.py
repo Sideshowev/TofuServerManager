@@ -54,7 +54,7 @@ OPERATE = {"server.start", "server.stop", "server.restart", "ark.power", "consol
            # a Tofu panel account's own password and authenticator app (others' need an admin)
            "web.user_password", "web.user_2fa_start", "web.user_2fa_confirm", "web.user_2fa_stop"}
 # config files can hold passwords in plain text, so reading them is for admins too
-MANAGE = {"ark.map_search", "ark.map_details", "ark.things_scan", "ark.things_add", "ark.things_remove", "ark.homes_save", "ark.drops_add",
+MANAGE = {"ark.backup_people", "ark.restore_person", "ark.map_search", "ark.map_details", "ark.things_scan", "ark.things_add", "ark.things_remove", "ark.homes_save", "ark.drops_add",
           "ark.drops_remove",
           "server.web_access", "server.web_access_save", "config.list", "config.read", "config.form_files", "config.form", "config.form_save", "config.write", "schedules.set", "schedules.delete", "schedules.run", "schedules.switchable", "schedules.weekend_boost", "templates.list", "templates.save", "templates.preview", "templates.apply", "templates.delete", "templates.export", "templates.import", "server.update_settings", "backup.create",
           "backup.restore", "backup.note", "backup.delete", "server.update", "server.add_preset", "server.install", "server.hytale_signin", "server.remove",

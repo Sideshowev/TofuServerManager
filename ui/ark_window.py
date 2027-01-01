@@ -15,7 +15,10 @@ from ui.app_common import later
 
 FIX = {"sync_maps": "Sync all maps", "cluster_dir": "Share one cluster folder",
        "copy_settings": "Copy settings", "long_uploads": "Keep uploads 30 days", "update_all": "Update all maps",
-       "fix_ports": "Move to free ports", "plugins_all": "Turn it on"}
+       "fix_ports": "Move to free ports", "plugins_all": "Turn it on", "remove_copies": "Remove the copies"}
+# fixes that delete something: asked first
+ASK = {"remove_copies": "Delete the copied game folders named here? The originals stay where they are, "
+                        "and ARK doesn't use the copies."}
 DOT = {"problem": "danger", "warning": "warning", "tip": "text_muted"}
 
 
@@ -319,10 +322,14 @@ def open_ark_window(app, theme, server_id=None):
             ctk.CTkLabel(left, text=it["fix"], anchor="w", justify="left", wraplength=700,
                          text_color=t["text_muted"], font=("Segoe UI", 11)).pack(fill="x")
             if it.get("action") in FIX:
+                def press(a=it["action"]):
+                    if a in ASK:
+                        from tkinter import messagebox
+                        if not messagebox.askyesno("ARK World", ASK[a], parent=win):
+                            return
+                    bg(lambda: ark_cluster.fix(mgr, state["sid"], a, user="desktop"), saved, "Fixing...")
                 ctk.CTkButton(row, text=FIX[it["action"]], width=150, fg_color=t["border"],
-                              command=lambda a=it["action"]: bg(
-                                  lambda: ark_cluster.fix(mgr, state["sid"], a, user="desktop"), saved,
-                                  "Fixing...")).pack(side="right", padx=10)
+                              command=press).pack(side="right", padx=10)
         ctk.CTkLabel(body, text=("Maps in cluster " + r["cluster"]) if r["cluster"] else "Server", anchor="w",
                      text_color=t["text_light"], font=("Bahnschrift SemiBold", 14, "bold")).pack(
             fill="x", padx=10, pady=(14, 2))

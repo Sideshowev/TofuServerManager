@@ -245,6 +245,17 @@ class BotTests(unittest.TestCase):
         self.assertEqual((ch.purges, len(ch.sent)), (1, 3))
         self.assertEqual([p["kind"] for p in self.bot._msg_parts.values()], ["grid", "ark"])
 
+    def test_moving_the_panel_clears_the_old_one_and_the_refresh_follows_it(self):
+        old, new = FakeChannel(), FakeChannel()
+        new.id = 88
+        client = types.SimpleNamespace(user="bot")
+        self.run_(self.bot._build_control_panel(client, old, self.mgr))
+        self.assertIs(self.bot._panel_channel, old)
+        self.run_(self.bot._build_control_panel(client, new, self.mgr))     # /tofu-setup channel:
+        self.assertIs(self.bot._panel_channel, new)                         # what _keep_fresh uses now
+        self.assertEqual(old.purges, 2)                                      # the old copy went
+        self.assertEqual(json.loads((self.tmp / "discord_panel.json").read_text())["channel"], 88)
+
     def test_a_panel_from_an_older_version_is_put_up_again_once(self):
         ch = FakeChannel()
         client = types.SimpleNamespace(user="bot")

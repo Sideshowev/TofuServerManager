@@ -87,8 +87,9 @@ SPECS: Dict[str, List[dict]] = {
                _r("app", "Rust+ app", 28082, ("launch", "+app.port", " "))],
     "294420": [_r("game", "Game", 26900, ("xml_prop", "{sdtdcfg}", "ServerPort"), span=4, step=10),
                _r("telnet", "Telnet", 8081, ("xml_prop", "{sdtdcfg}", "TelnetPort"), local=True)],
-    "380870": [_r("game", "Game", 16261, ("launch", "-port", " ")),
-               _r("udp", "Direct UDP", 16262, ("launch", "-udpport", " ")),
+    # Project Zomboid reads DefaultPort / UDPPort from its ini when the launch line doesn't set them
+    "380870": [_r("game", "Game", 16261, ("launch", "-port", " "), fallback=("ini", "{pzini}", None, "DefaultPort")),
+               _r("udp", "Direct UDP", 16262, ("launch", "-udpport", " "), fallback=("ini", "{pzini}", None, "UDPPort")),
                _r("rcon", "RCON", 27015, ("ini", "{pzini}", None, "RCONPort"), local=True)],
     "vintage-story": [_r("game", "Game", 42420, ("json", "{data}/serverconfig.json", "Port"),
                          override=("flag", "--port"))],
@@ -410,10 +411,26 @@ def usage(mgr, exclude: Optional[str] = None, only_running: bool = False) -> Dic
         if only_running and not mgr.is_running(s["id"]):
             continue
         for row in rows(mgr, s):
+            if _switched_off(s, row):
+                continue
             for p in _ports_of(row):
                 out.setdefault(p, []).append({"id": s["id"], "name": s.get("name") or s["id"],
                                               "role": row["label"]})
     return out
+
+
+def _switched_off(srv: dict, row: dict) -> bool:
+    """An RCON port while RCON is off (Minecraft's enable-rcon=false, Palworld's and Conan's default):
+    nothing listens there, so it can't clash with anything and must not stop a start."""
+    if row.get("role") != "rcon":
+        return False
+    try:
+        from core import rcon_config
+        if not rcon_config.key_for(srv):
+            return False
+        return rcon_config.info(srv) is None
+    except Exception:
+        return False
 
 
 def conflicts(mgr) -> List[dict]:
@@ -628,6 +645,43 @@ def apply_pending(mgr, srv: dict) -> List[str]:
     return done
 
 
+_NOT_FILES = ("launch", "ark_url", "ark", "bare", "flag", "be")
+
+
+def _port_files(srv: dict) -> set:
+    """The settings files this server's ports are written to (launch options aren't files)."""
+    out = set()
+    try:
+        from core import quick_settings
+    except Exception:
+        return out
+    for r in spec(srv) or []:
+        wheres = [] if (r.get("override") and read_port(srv, r["override"]) is not None) else [r.get("where")]
+        for where in wheres + list(r.get("also") or []):     # "also": written too (Palworld's PublicPort)
+            if not where or where[0] in _NOT_FILES or len(where) < 2:
+                continue
+            try:
+                out.add(os.path.normcase(os.path.realpath(quick_settings._resolve(srv, where[1]))))
+            except Exception:
+                pass
+    return out
+
+
+def shared_port_file(mgr, srv: dict):
+    """(file, other server's name) when a port of srv lives in a settings file another server also uses
+    (two servers in one install folder with the same config file), else None."""
+    mine = _port_files(srv)
+    if not mine:
+        return None
+    for o in mgr.load_servers():
+        if not o.get("id") or o["id"] == srv.get("id"):
+            continue
+        both = mine & _port_files(o)
+        if both:
+            return sorted(both)[0], o.get("name") or o["id"]
+    return None
+
+
 def fix_all(mgr, user: str = "system", check_os: bool = True) -> dict:
     """Move servers off each other's ports. Running servers keep theirs; otherwise
     the first server in the list keeps its ports and later ones move.
@@ -655,6 +709,15 @@ def fix_all(mgr, user: str = "system", check_os: bool = True) -> dict:
         if not spec(s):
             skipped.append({"id": s["id"], "name": s.get("name"),
                             "reason": "Tofu doesn't know where this game keeps its ports - change them by hand"})
+            keep |= mine
+            continue
+        shared = shared_port_file(mgr, s)
+        if shared:
+            # a port written into a file another server also reads moves that server too (and left the
+            # clash where it was, so every Fix moved both again)
+            skipped.append({"id": s["id"], "name": s.get("name"),
+                            "reason": "its ports are in %s, which %s also uses - give one of them its own "
+                                      "settings file first" % (os.path.basename(shared[0]), shared[1])})
             keep |= mine
             continue
         movers.append(s)
@@ -690,7 +753,7 @@ def start_check(mgr, srv: dict, check_os: bool = True) -> dict:
     """{"block": [text], "warn": [text]} - block when a running Tofu server owns
     one of this server's ports; warn when some other program does."""
     block, warn = [], []
-    my = rows(mgr, srv)
+    my = [r for r in rows(mgr, srv) if not _switched_off(srv, r)]
     others = usage(mgr, exclude=srv.get("id"), only_running=True)
     reported = set()
     for r in my:
@@ -706,8 +769,8 @@ def start_check(mgr, srv: dict, check_os: bool = True) -> dict:
         if r["source"] == "pending":
             warn.append("%s port %d is set the first time the game writes its config file - this start may "
                         "still use the game's default port." % (r["label"], r["port"]))
-        p = r["port"]
-        if _os_busy(p):
+        p = next((q for q in _ports_of(r) if _os_busy(q)), None)    # every port of a block, not just the first
+        if p is not None:
             owner = None
             try:
                 owner, _pids = mgr.port_owner(p)

@@ -172,6 +172,37 @@ def build_launch_command(exe: str, arg_string: str, windows=None):
     return [exe] + split_args(arg_string)
 
 
+_MY_CREATE_TIME = None
+
+
+def _my_create_time():
+    """When this Tofu process started (kept with its pid in the registry, so a new program that
+    got the same pid after a reboot isn't taken for this Tofu)."""
+    global _MY_CREATE_TIME
+    if _MY_CREATE_TIME is None:
+        _MY_CREATE_TIME = process_create_time(os.getpid())
+    return _MY_CREATE_TIME
+
+
+def _owner_pid_alive(rec: dict) -> bool:
+    """The Tofu that wrote this registry entry is still running. Entries written before the start time
+    was kept have only the pid; then a pid older than the entry itself can't be its writer."""
+    opid = rec.get("owner_pid")
+    if not opid:
+        return False
+    created = rec.get("owner_created")
+    if created:
+        return pid_alive(opid, created)
+    if not pid_alive(opid):
+        return False
+    ct = process_create_time(opid)
+    at = rec.get("updated")
+    try:
+        return not (ct and at and float(ct) > float(at) + 5)
+    except (TypeError, ValueError):
+        return True
+
+
 class ServerProcess:
     """A server process owned (proc) or adopted (pid only) by this instance."""
 
@@ -598,6 +629,46 @@ def _ark_flag_port(args, name):
     return int(m.group(1)) if m else None
 
 
+def clean_ark_mods(mods) -> str:
+    """The -mods list as ARK reads it: mod IDs joined by commas. Owners paste lists with spaces,
+    semicolons or new lines between the IDs; before, those were squeezed into one made-up ID."""
+    seen, out = set(), []
+    for m in re.split(r"[,\s;]+", str(mods or "")):
+        m = m.strip()
+        if m and m not in seen:
+            seen.add(m)
+            out.append(m)
+    return ",".join(out)
+
+
+def check_ark_passwords(settings: dict) -> None:
+    """ARK cuts a password off at a space, ? or quote (the rest is read as another option), and then
+    nobody - Tofu included - can use the password the owner typed. Refused in plain words."""
+    for key, label in (("serverPassword", "The server password"), ("adminPassword", "The admin password")):
+        v = str((settings or {}).get(key) or "")
+        if re.search(r'[\s?"]', v):
+            raise ValueError("%s can't contain spaces, ? or quotes - ARK cuts it off there. Pick one without "
+                             "them." % label)
+
+
+def ark_server_label(servers, cluster_id: str, friendly: str):
+    """The server name a new map of this cluster gets, or None when the cluster has that map already.
+    Another cluster's map of the same name doesn't stop it (two clusters can each have The Island):
+    the name then carries the cluster, "ARK - The Island (PvE)"."""
+    base = "ARK - " + friendly
+    for s in servers:
+        if s.get("clusterId") == cluster_id and (s.get("arkFriendly") == friendly or
+                                                 (not s.get("arkFriendly") and s.get("name") == base)):
+            return None
+    names = {s.get("name") for s in servers}
+    if base not in names:
+        return base
+    name, n = "%s (%s)" % (base, cluster_id), 2
+    while name in names:
+        name, n = "%s (%s %d)" % (base, cluster_id, n), n + 1
+    return name
+
+
 def build_ark_launch_args(map_id, friendly_name, cluster_id, index, server_password="", admin_password="", mods="",
                           map_mod="", server_name="", ports=None):
     """Build a single-token, space-free launch argument string for one map.
@@ -610,10 +681,11 @@ def build_ark_launch_args(map_id, friendly_name, cluster_id, index, server_passw
     rcon_port = ports[2] or ARK_BASE_RCON_PORT + index * 2
     pw = (server_password or "").replace(" ", "")
     apw = (admin_password or "").replace(" ", "")
-    modlist = (mods or "").strip().replace(" ", "")
+    modlist = clean_ark_mods(mods)
     reforge_mod = ARK_REFORGE_MODS.get(friendly_name)
     auto_mod = (map_mod or "").strip() or reforge_mod or ARK_MAP_MODS.get(map_id, "")
-    combined_mods = ",".join([m for m in (auto_mod, modlist) if m])
+    combined_mods = ",".join(dict.fromkeys(m for m in ",".join([auto_mod, modlist]).split(",") if m))
+    # (the map's own mod also in the cluster's list - so its creatures travel - is loaded once)
     args = (
         map_id + "?listen?SessionName=" + sess
         + "?ServerPassword=" + pw
@@ -670,6 +742,9 @@ class ServerManager:
         self._servers_cache = (None, None)       # ((mtime_ns, size), text)
         self._restart_counts: dict[str, int] = {}
         self._stop_requested: set[str] = set()
+        # bumped by every stop: a start that began before it (still updating or getting ready) sees the
+        # number changed and doesn't launch, even if another start cleared the stop request meanwhile
+        self._stop_gen: dict[str, int] = {}
         self._console_stops: dict[str, float] = {}   # sid -> when a quit command was typed in the console
         self._states: dict[str, str] = {}
         self._last_exit: dict[str, dict] = {}
@@ -915,7 +990,7 @@ class ServerManager:
     def _set_state(self, server_id: str, state: str, **extra):
         self._states[server_id] = state
         self._write_registry(server_id, state=state, owner_pid=os.getpid(),
-                             owner_role=self.role, **extra)
+                             owner_created=_my_create_time(), owner_role=self.role, **extra)
 
     # ── Agent forwarding (GUI side) ──────────────────────
 
@@ -959,6 +1034,7 @@ class ServerManager:
         if not directory or not Path(directory).exists():
             raise FileNotFoundError("ARK install directory not found: " + directory)
 
+        check_ark_passwords(settings or {})
         cid = (cluster_id or "TofuCluster").strip().replace(" ", "")
         # adding maps to a cluster that exists: a blank field keeps what the cluster has
         stored = self.get_cluster_settings(cid)
@@ -1003,8 +1079,8 @@ class ServerManager:
                                      settings["serverNames"])
         with self._lock:
             for friendly, map_id, map_mod, idx in plan:
-                name = "ARK - " + friendly
-                if name in existing_names:
+                name = ark_server_label(servers, cid, friendly)
+                if name is None:
                     continue
                 pp = ports.get(friendly) or {}
                 entry = {
@@ -1067,7 +1143,7 @@ class ServerManager:
         entry.update({
             "serverPassword": settings.get("serverPassword", prev.get("serverPassword", "")),
             "adminPassword": settings.get("adminPassword", prev.get("adminPassword", "")),
-            "mods": settings.get("mods", prev.get("mods", "")),
+            "mods": clean_ark_mods(settings.get("mods", prev.get("mods", ""))),
             # names/order/on-off from the Mods tab; kept when only passwords change
             "modItems": settings["modItems"] if "modItems" in settings else (prev.get("modItems") or []),
             "serverNames": settings.get("serverNames", prev.get("serverNames") or {}),
@@ -1083,6 +1159,9 @@ class ServerManager:
         cid = (cluster_id or "").strip().replace(" ", "")
         if not cid:
             raise ValueError("Cluster ID is required")
+        check_ark_passwords(settings)
+        if "mods" in settings:
+            settings = dict(settings, mods=clean_ark_mods(settings.get("mods")))
         servers = self.load_servers()
         changed = 0
         sessions = ark_session_names([s.get("arkFriendly", s.get("name", "ARK")) for s in servers
@@ -1233,7 +1312,7 @@ class ServerManager:
 
     def _owner_alive(self, rec: dict) -> bool:
         opid = rec.get("owner_pid")
-        return bool(opid) and opid != os.getpid() and pid_alive(opid)
+        return bool(opid) and opid != os.getpid() and _owner_pid_alive(rec)
 
     def _busy_state(self, server_id: str, rec: "dict | None" = None) -> "str | None":
         """"starting", "updating", "restarting", "stopping", "restoring" or "copying" while this
@@ -1271,6 +1350,11 @@ class ServerManager:
                         "note": "started by another Tofu instance"}
             if self._states.get(server_id) in ("starting", "updating"):
                 return {"status": "already_starting", "server_id": server_id}
+            if not _from_watchdog and self._states.get(server_id) == "restarting":
+                # the Watchdog is about to bring it back after a crash: a second start now would
+                # race it and launch two copies
+                return {"status": "already_starting", "server_id": server_id,
+                        "note": "Tofu is already starting it again after it stopped unexpectedly."}
             held = self._busy_state(server_id, rec)
             if held in ("restoring", "copying", "updating"):
                 raise RuntimeError("%s is being %s - start it once that's done." % (
@@ -1283,15 +1367,38 @@ class ServerManager:
                 self._restart_counts[server_id] = 0
             self._stop_requested.discard(server_id)
             self._console_stops.pop(server_id, None)
+            gen = self._stop_gen.get(server_id, 0)
 
         try:
             self._cluster_preflight(srv_def)
             self._port_check(srv_def)
-            return self._launch(srv_def, user=user, skip_update=_skip_update or _from_watchdog)
+            self._outside_copy_check(srv_def)
+            return self._launch(srv_def, user=user, skip_update=_skip_update or _from_watchdog, gen=gen)
         except Exception:
             self._states.pop(server_id, None)
             self._set_state(server_id, "stopped", pid=None)
             raise
+
+    def _outside_copy_check(self, srv_def: dict):
+        """Refuse to start a second copy of a server that is already running outside Tofu (the old
+        BaoBun program, a start.bat run by hand): the second copy closes at once and looks like a
+        restart loop (core/outside_copy.py). When other Tofu servers share the install folder, an
+        outside copy could be any of them, so it's only a warning there."""
+        try:
+            from core import outside_copy
+            exe, _args = self._resolve_executable(srv_def)
+            copies = outside_copy.find(self, srv_def, exe)
+        except Exception as e:
+            print(f"[WARN] outside copy check skipped for {srv_def.get('name')}: {e}")
+            return
+        if not copies:
+            return
+        text = outside_copy.message(srv_def, copies)
+        if len(self.install_group(srv_def["id"])) > 1:
+            print(f"[WARN] {srv_def.get('name')}: {text}")
+            self._emit("port_warning", srv_def["id"], name=srv_def.get("name"), message=text)
+            return
+        raise RuntimeError(text)
 
     def _cluster_preflight(self, srv_def: dict):
         """ARK cluster maps: make sure the map has the cluster's mods before it starts,
@@ -1337,7 +1444,7 @@ class ServerManager:
                                                                              if "password" not in n))
         return notes
 
-    def _launch(self, srv_def: dict, user: str = "system", skip_update: bool = False) -> dict:
+    def _launch(self, srv_def: dict, user: str = "system", skip_update: bool = False, gen=None) -> dict:
         server_id = srv_def["id"]
         directory = srv_def.get("directory") or ""
         if not directory:
@@ -1497,6 +1604,20 @@ class ServerManager:
         def popen(env):
             return subprocess.Popen(cmd, cwd=start_in, stdin=subprocess.PIPE, stdout=log_file,
                                     stderr=subprocess.STDOUT, env=env, creationflags=creation_flags)
+        with self._lock:       # last look before the program starts: stopped meanwhile, or already running?
+            live = self.processes.get(server_id)
+            stopped = gen is not None and self._stop_gen.get(server_id, 0) != gen
+        if stopped or (live is not None and live.is_alive):
+            try:
+                log_file.write(("==== Tofu: not started - %s ====\n" % (
+                    "it was stopped while it was getting ready" if stopped else "it was already running")
+                                ).encode("utf-8"))
+                log_file.close()
+            except Exception:
+                pass
+            if stopped:
+                return {"status": "cancelled", "server_id": server_id}
+            return {"status": "already_running", "pid": live.pid, "server_id": server_id}
         try:
             try:
                 proc = popen(dict(os.environ, **game_env))
@@ -1624,6 +1745,17 @@ class ServerManager:
             upd = self._after_update_hint(server_id, srv)
             if upd:
                 found = found[:1] + [upd] + found[1:] if found and found[0].get("key") == "asaapi" else [upd] + found
+            if uptime is not None and uptime < 300 and len(self.install_group(server_id)) <= 1:
+                try:      # a copy running outside Tofu makes this one close at once, again and again
+                    from core import outside_copy
+                    exe, _a = self._resolve_executable(srv)
+                    copies = outside_copy.find(self, srv, exe)
+                    if copies:
+                        found = [{"key": "outside_copy", "title": "%s is already running outside Tofu"
+                                  % (srv.get("name") or "This server"),
+                                  "fix": outside_copy.message(srv, copies), "link": None}] + found
+                except Exception:
+                    pass
             return found[:4]
         except Exception as e:
             print(f"[WARN] crash diagnosis failed: {e}")
@@ -1683,6 +1815,10 @@ class ServerManager:
             nxt = self._follow_handoff(server_id, info)
             if nxt is None:
                 break
+            nxt.follower, info.follower = getattr(info, "follower", None), None     # the game's log goes on
+            for k in ("log_path", "log_append_only"):
+                if hasattr(info, k):
+                    setattr(nxt, k, getattr(info, k))
             info = nxt
         exit_code = info.exit_code
         uptime = time.time() - (info.start_time or time.time())
@@ -1755,9 +1891,10 @@ class ServerManager:
         an "up" line) a run only counts once it got that far, or lasted NEVER_UP_MINUTES."""
         try:
             rec = self._read_registry(server_id) or {}
-            if not rec.get("ready_known") or uptime >= self.NEVER_UP_MINUTES * 60:
-                return True
             from core import ready
+            known = rec.get("ready_known") or ready.expects_ready(self.get_server(server_id) or {})
+            if not known or uptime >= self.NEVER_UP_MINUTES * 60:
+                return True
             return ready.is_ready(rec, info.start_time)
         except Exception:
             return True
@@ -1772,8 +1909,14 @@ class ServerManager:
         try:
             from core import ark_api
             if not (ark_api.applies(srv) and ark_api.uses_loader(srv)):
-                return None
+                return self._follow_bat_handoff(server_id, srv, info)
             child = ark_api.find_game(srv, info.pid, info.create_time or info.start_time)
+            if child and child.get("pid"):
+                from core import outside_copy
+                others = outside_copy._tofu_pids(self) - {info.pid}
+                if child["pid"] in others:
+                    print(f"[WARN] '{info.name}': the game the loader left is another map's - not taking it over")
+                    child = None
         except Exception as e:
             print(f"[WARN] plugin loader hand-off: {e}")
             return None
@@ -1789,6 +1932,53 @@ class ServerManager:
         info.close_log()
         self._write_registry(server_id, pid=nxt.pid, create_time=nxt.create_time)
         print(f"[INFO] '{info.name}': the plugin loader handed over to the game (PID {nxt.pid})")
+        return nxt
+
+    BAT_HANDOFF_SECONDS = 120         # a start file that ends this soon may have started the game and left
+
+    def _follow_bat_handoff(self, server_id: str, srv: dict, info):
+        """A .bat start file that starts the game in its own window and ends (7 Days to Die's
+        startdedicated.bat, Necesse's) looked like a crash: Tofu restarted it, the second copy
+        closed on the busy ports, and the game that really ran wasn't watched. When the .bat
+        ends soon after the start, take over the one program from the server's folder that it
+        left running."""
+        if info.adopted or (time.time() - (info.start_time or 0)) > self.BAT_HANDOFF_SECONDS:
+            return None
+        try:
+            exe, _a = self._resolve_executable(srv)
+        except Exception:
+            return None
+        if not exe.lower().endswith((".bat", ".cmd")):
+            return None
+        from core import outside_copy
+        found = []
+        for _ in range(6):                 # the game may take a moment to appear
+            found = outside_copy.game_programs(self, srv, since=info.start_time, skip_pids={info.pid})
+            if found:
+                break
+            time.sleep(0.5)
+        if not found:
+            return None
+        pick = next((c for c in found if c.get("parent_pid") == info.pid), None) or \
+            (found[0] if len(found) == 1 else None)
+        if pick is None:
+            print(f"[WARN] '{info.name}': its start file ended and left {len(found)} programs - not guessing which")
+            return None
+        try:
+            from core.process_manager import psutil
+            ct = psutil.Process(pick["pid"]).create_time() if psutil else pick.get("started")
+        except Exception:
+            ct = pick.get("started")
+        nxt = ServerProcess(server_id, info.name, pid=pick["pid"], create_time=ct, started_at=info.start_time)
+        nxt.restart_count = info.restart_count
+        with self._lock:
+            if self.processes.get(server_id) is not info or server_id in self._stop_requested:
+                return None
+            self.processes[server_id] = nxt
+        info.close_log()
+        self._write_registry(server_id, pid=nxt.pid, create_time=nxt.create_time)
+        print(f"[INFO] '{info.name}': its start file ended and left {pick['name']} running (PID {pick['pid']}) - "
+              "watching that now")
         return nxt
 
     def _restart_with_retries(self, server_id, info, name, count, max_r, crashed_fast, exit_code, help_):
@@ -1818,9 +2008,18 @@ class ServerManager:
                     return
                 time.sleep(0.5)
             with self._lock:
-                if self.processes.get(server_id) is info:
-                    self.processes.pop(server_id, None)
-                self._states.pop(server_id, None)
+                if server_id in self._stop_requested:       # stopped at the last moment
+                    self._states.pop(server_id, None)
+                    stop_now = True
+                else:
+                    stop_now = False
+                    if self.processes.get(server_id) is info:
+                        self.processes.pop(server_id, None)
+                    if self._states.get(server_id) == "restarting":
+                        self._states.pop(server_id, None)
+            if stop_now:
+                self._set_state(server_id, "stopped", pid=None)
+                return
             try:
                 self.start_server(server_id, _from_watchdog=True)
                 return
@@ -1874,6 +2073,7 @@ class ServerManager:
         with self._lock:
             info = self.processes.get(server_id)
             self._stop_requested.add(server_id)
+            self._stop_gen[server_id] = self._stop_gen.get(server_id, 0) + 1
         if info is None:
             rec = self._read_registry(server_id)
             if rec.get("pid") and pid_alive(rec.get("pid"), rec.get("create_time")):
@@ -1884,7 +2084,11 @@ class ServerManager:
                 with self._lock:
                     self.processes[server_id] = info
         if info is None or not info.is_alive:
-            getting_ready = self._states.get(server_id) in ("updating", "restarting", "starting")
+            # a process that just ended and the Watchdog hasn't finished with yet (it is about to
+            # decide on a restart) counts as getting ready too, so the stop still holds
+            watched = info is not None and self.processes.get(server_id) is info and not info.adopted
+            getting_ready = watched or self._states.get(server_id) in ("updating", "restarting", "starting",
+                                                                       "crashed")
             if getting_ready:
                 self._set_state(server_id, "stopped", pid=None)
             with self._lock:
@@ -1917,6 +2121,17 @@ class ServerManager:
             print(f"[INFO] '{name}' did not exit within {grace:.0f}s; force-stopping process tree")
             kill_tree(info.pid, timeout=10)
             info.wait(timeout=5)
+            if info.is_alive:
+                # Windows refused (the game runs as another user or an administrator, or is stuck in a
+                # driver call): say so and leave it shown as running, rather than call it stopped while it
+                # runs on, so a later Start doesn't make a second copy
+                self._set_state(server_id, "running", pid=info.pid)
+                with self._lock:
+                    self._stop_requested.discard(server_id)
+                self._audit("server_stop_failed", server_id, user=user)
+                raise RuntimeError("%s didn't stop: Windows wouldn't let Tofu end it (process %s). It may have been "
+                                   "started as administrator or by another user. End it in Task Manager (run as "
+                                   "administrator if needed), then press Stop again." % (name, info.pid))
         info.close_log()
 
         with self._lock:
@@ -1929,25 +2144,33 @@ class ServerManager:
         return {"status": "stopped", "graceful": not forced}
 
     def _is_quit_command(self, srv: dict, command: str) -> bool:
-        """True when the command is one of this game's own save-and-quit commands."""
+        """True when the command is one of this game's own save-and-quit commands. A stop list is a
+        sequence (7 Days to Die: saveworld, then shutdown): only its last command quits. The save
+        step alone is sent by backups and "Save the world now", and a crash after one of those was
+        taken for a typed stop - no alert and no restart for five minutes."""
         def norm(c):
             return " ".join(str(c or "").strip().lstrip("/").lower().split())
         want = norm(command)
         if not want:
             return False
-        known = [x for x in (srv.get("stopCommand") or "").split(";")]
+        lists = [[x for x in (srv.get("stopCommand") or "").split(";") if norm(x)]]
+        saves = set()
         plugin = self.plugin_for(srv)
         if plugin is not None:
             try:
-                known += list(plugin.stop_commands(srv) or [])
+                lists.append([x for x in (plugin.stop_commands(srv) or []) if norm(x)])
             except Exception:
                 pass
         try:
             from core import rcon_config
-            known += list((rcon_config.profile(srv) or {}).get("stop") or [])
+            prof = rcon_config.profile(srv) or {}
+            lists.append([x for x in (prof.get("stop") or []) if norm(x)])
+            if prof.get("save"):
+                saves.add(norm(prof["save"]))
         except Exception:
             pass
-        return want in {norm(k) for k in known if norm(k)}
+        quits = {norm(l[-1]) for l in lists if l}
+        return want in quits and want not in saves
 
     def _note_console_stop(self, server_id: str, srv: dict, command: str) -> bool:
         """Remember a typed quit command (before it's sent, so a fast exit can't beat it)."""
@@ -2086,12 +2309,16 @@ class ServerManager:
         # In a .bat file a single % starts a variable: "100% Games" needs %%.
         lines = lines[:3] + [ln.replace("%", "%%") for ln in lines[3:]]
         new_text = "\r\n".join(lines) + "\r\n"
+        # newline="": on Windows a text-mode write turns each \n into \r\n again (\r\r\n lines), and a
+        # text-mode read hides the \r, so the file never matched and was rewritten on every start
         try:
-            if Path(bat_path).read_text(encoding="utf-8") == new_text:
-                return bat_path
+            with open(bat_path, "r", encoding="utf-8", newline="") as f:
+                if f.read() == new_text:
+                    return bat_path
         except Exception:
             pass
-        Path(bat_path).write_text(new_text, encoding="utf-8")
+        with open(bat_path, "w", encoding="utf-8", newline="") as f:
+            f.write(new_text)
         return bat_path
 
     def _start_bat_body(self, srv_def: dict, exe: str) -> list:
@@ -2220,7 +2447,7 @@ class ServerManager:
             elif rec.get("pid") and pid_alive(rec.get("pid"), rec.get("create_time")):
                 pid = rec["pid"]
                 started = rec.get("started_at")
-                owner_alive = rec.get("owner_pid") == os.getpid() or pid_alive(rec.get("owner_pid"))
+                owner_alive = rec.get("owner_pid") == os.getpid() or _owner_pid_alive(rec)
                 status["managedBy"] = (rec.get("owner_role") or "other") if owner_alive else "orphan"
                 status["consoleAvailable"] = (owner_alive and rec.get("owner_role") == "agent"
                                               and rec.get("console", True))
@@ -2274,7 +2501,7 @@ class ServerManager:
             else:
                 transient = state in ("starting", "updating", "restarting")
                 # A transient state written by an owner that has since died is stale.
-                if transient and sid not in self._states and not pid_alive(rec.get("owner_pid")):
+                if transient and sid not in self._states and not _owner_pid_alive(rec):
                     state = "stopped"
                 status["state"] = state if state in ("starting", "updating", "restarting", "crashed") else "stopped"
                 status["exitCode"] = rec.get("exit_code")
@@ -4371,83 +4598,42 @@ class ServerManager:
                         "GameUserSettings.ini")
         raise FileNotFoundError("No ARK cluster server found for cluster ID: " + cid)
 
+    def _cluster_first_map(self, cluster_id):
+        cid = (cluster_id or "").strip().replace(" ", "")
+        for s in self.load_servers():
+            if s.get("clusterId") == cid and s.get("directory"):
+                return s
+        raise FileNotFoundError("No ARK cluster server found for cluster ID: " + cid)
+
     def get_ark_gameplay_settings(self, cluster_id):
-        """Read curated gameplay settings from the cluster's GameUserSettings.ini."""
-        ini = self._cluster_ark_ini(cluster_id)
-        text = ""
-        if Path(ini).exists():
-            text = Path(ini).read_text(encoding="utf-8", errors="replace")
-        values = {}
-        in_section = False
-        for line in text.splitlines():
-            s = line.strip()
-            if s.startswith("["):
-                in_section = (s.lower() == "[serversettings]")
-                continue
-            if in_section and "=" in s and not s.startswith((";", "//", "#")):
-                k, _, v = s.partition("=")
-                values[k.strip()] = v.strip()
+        """Curated gameplay settings of the cluster, read the way ARK World's Rules page reads them:
+        the file in whatever encoding ARK wrote it (often UTF-16), and a value set in the launch
+        options over the file's."""
+        from core import ark_cluster
+        srv = self._cluster_first_map(cluster_id)
+        rows = {r["key"]: r for r in ark_cluster.read_rules(self, srv["id"])}
         result = []
         for key, label, kind, default, help_text in ARK_GAMEPLAY_SETTINGS:
+            v = (rows.get(key) or {}).get("value")
             result.append({
                 "key": key, "label": label, "kind": kind,
-                "value": values.get(key, default), "default": default,
+                "value": default if v is None or v == "" else str(v), "default": default,
                 "help": help_text,
             })
         return result
 
     def set_ark_gameplay_settings(self, cluster_id, settings):
-        """Write curated gameplay settings to the cluster's shared GameUserSettings.ini.
-
-        Only keys present in ARK_GAMEPLAY_SETTINGS are changed; everything else in
-        the file is preserved verbatim. Returns the number of keys written.
-        """
-        ini = self._cluster_ark_ini(cluster_id)
-        p = Path(ini)
-        if p.exists():
-            ts = time.strftime("%Y%m%d_%H%M%S")
-            shutil.copy2(ini, ini + ".bak." + ts)
-            text = p.read_text(encoding="utf-8", errors="replace")
-        else:
-            p.parent.mkdir(parents=True, exist_ok=True)
-            text = ""
-
+        """Write curated gameplay settings for the whole cluster. Goes through ARK World's Rules save
+        (core/ark_cluster.save_rules): every install of the cluster, the file's own encoding kept,
+        and held until the next start while a map runs (ARK rewrites the file when it stops).
+        This used to write UTF-8 over ARK's UTF-16 file, to the first install only. Returns the number
+        of keys written."""
+        from core import ark_cluster
+        srv = self._cluster_first_map(cluster_id)
         valid = {k for k, *_ in ARK_GAMEPLAY_SETTINGS}
-        updates = {str(k): str(v) for k, v in settings.items() if str(k) in valid}
-
-        out = []
-        in_section = False
-        section_index = None
-        written = set()
-        for line in text.splitlines():
-            s = line.strip()
-            if s.startswith("["):
-                in_section = (s.lower() == "[serversettings]")
-                out.append(line)
-                if in_section:
-                    section_index = len(out) - 1
-                continue
-            if in_section and "=" in s and not s.startswith((";", "//", "#")):
-                k = s.partition("=")[0].strip()
-                if k in updates:
-                    out.append(k + "=" + updates[k])
-                    written.add(k)
-                else:
-                    out.append(line)
-                continue
-            out.append(line)
-
-        pending = [k for k in updates if k not in written]
-        if pending:
-            if section_index is not None:
-                for j, k in enumerate(pending):
-                    out.insert(section_index + 1 + j, k + "=" + updates[k])
-            else:
-                out.append("[ServerSettings]")
-                for k in pending:
-                    out.append(k + "=" + updates[k])
-
-        p.write_text("\n".join(out) + "\n", encoding="utf-8")
+        updates = {str(k): v for k, v in settings.items() if str(k) in valid}
+        if updates:
+            ark_cluster.save_rules(self, srv["id"], updates)
         return len(updates)
 
     # ── ARK boost/rate profiles ─────────────────────────
@@ -4514,6 +4700,17 @@ class ServerManager:
         profiles = [p for p in self.list_boost_profiles() if p.get("name") != name]
         atomic_write_json(self._boost_profiles_path(), profiles)
         return profiles
+
+    def _missing_save_folders(self, srv) -> list:
+        """Save folders the server's settings name that aren't there (a typo, a moved drive, a game
+        that hasn't made them yet): the backup can't hold that world."""
+        directory = srv.get("directory", "")
+        out = []
+        for p in list(srv.get("savePaths") or []):
+            full = os.path.normpath(p if os.path.isabs(p) else os.path.join(directory, p))
+            if not os.path.exists(full):
+                out.append(p)
+        return out
 
     def _backup_sources(self, srv):
         """(arcname-prefix, absolute folder or file) pairs to include in a world backup."""
@@ -4631,8 +4828,14 @@ class ServerManager:
                 pass
             raise
         count = len(written)
+        try:        # on disk before old backups are pruned
+            with open(tmp_path, "rb+") as fh:
+                os.fsync(fh.fileno())
+        except OSError:
+            pass
         os.replace(tmp_path, zip_path)
-        return self._after_backup(server_id, dest, zip_path, count, total, keep, reason)
+        return self._after_backup(server_id, dest, zip_path, count, total, keep, reason,
+                                  skipped=manifest.get("skipped") or [])
 
     BACKUP_SPACE_CHECK_BYTES = 256 * 1024 * 1024
 
@@ -4658,8 +4861,38 @@ class ServerManager:
         count = 0
         total = 0
         since_check = 0
+        snapped_failed = set()
         with zipfile.ZipFile(tmp_path, "w", zipfile.ZIP_DEFLATED, allowZip64=True,
                              strict_timestamps=False) as z:
+            skipped = manifest.setdefault("skipped", [])
+            sidecars = []
+
+            def store(src, arc, st_time):
+                """One file into the zip. A file that can't be opened is skipped (and named); one that
+                fails partway through reading stops the whole backup, because the zip would otherwise
+                keep a cut-short copy that looks whole."""
+                try:
+                    fh = open(src, "rb")
+                except OSError as e:
+                    if getattr(e, "errno", None) == 28:
+                        raise
+                    if all(x["file"] != arc for x in skipped):
+                        skipped.append({"file": arc, "why": "couldn't be read (%s)" % (e.strerror or e)})
+                    return False
+                with fh:
+                    when = time.localtime(st_time)[:6]
+                    info = zipfile.ZipInfo(arc, date_time=when if when[0] >= 1980 else (1980, 1, 1, 0, 0, 0))
+                    info.compress_type = zipfile.ZIP_DEFLATED
+                    try:
+                        with z.open(info, "w", force_zip64=True) as out:
+                            shutil.copyfileobj(fh, out, 1024 * 1024)
+                    except OSError as e:
+                        if getattr(e, "errno", None) == 28:
+                            raise
+                        raise OSError("%s couldn't be read to the end (%s), so the backup was stopped "
+                                      "rather than keep a cut-short copy of it." % (arc, e.strerror or e)) from e
+                return True
+
             def add(full, arc):
                 nonlocal count, total, since_check
                 arc = arc.replace("\\", "/")
@@ -4667,18 +4900,26 @@ class ServerManager:
                     return
                 low = full.lower()
                 if low.endswith(("-wal", "-shm", "-journal")) and os.path.isfile(full.rsplit("-", 1)[0]):
-                    return  # folded into the consistent copy of the main database file
+                    sidecars.append((full, arc))   # folded into the consistent copy of the main database file
+                    return
                 try:
+                    st_time = os.path.getmtime(full)
                     snap = sqlite_snapshot(full)
-                    z.write(snap or full, arcname=arc)
-                    if snap:
-                        os.unlink(snap)
+                    try:
+                        ok = store(snap or full, arc, st_time)
+                    finally:
+                        if snap:
+                            os.unlink(snap)
+                    if not ok:
+                        return
+                    if not snap and low.endswith((".db", ".vcdbs", ".sqlite", ".sqlite3")):
+                        snapped_failed.add(full.lower())
                     written.add(arc)
                     count += 1
                     size = os.path.getsize(full)
                     total += size
                 except OSError as e:
-                    if getattr(e, "errno", None) == 28:       # disk full
+                    if getattr(e, "errno", None) == 28 or "couldn't be read to the end" in str(e):
                         raise
                     return
                 since_check += size
@@ -4702,10 +4943,17 @@ class ServerManager:
                     for fn in files:
                         fp = os.path.join(root, fn)
                         add(fp, prefix + "/" + os.path.relpath(fp, full))
+            for full, arc in sidecars:       # a database whose consistent copy failed: keep its recent changes
+                if full.rsplit("-", 1)[0].lower() in snapped_failed and arc not in written:
+                    if store(full, arc, os.path.getmtime(full)):
+                        written.add(arc)
+                        count += 1
+            for miss in self._missing_save_folders(srv):
+                skipped.append({"file": miss, "why": "this save folder doesn't exist"})
             z.writestr("tofusm_backup.json", json.dumps(manifest, indent=2))
         return total
 
-    def _after_backup(self, server_id, dest, zip_path, count, total, keep, reason) -> dict:
+    def _after_backup(self, server_id, dest, zip_path, count, total, keep, reason, skipped=None) -> dict:
         from core import backup_notes
         backup_notes.record(dest, zip_path.name, reason)
 
@@ -4715,7 +4963,10 @@ class ServerManager:
             except (TypeError, ValueError):
                 keep = 10
         from core import backup_retention
-        pruned = self._prune_backups(dest, keep, backup_notes.kept(dest), backup_retention.tiers(self))
+        # a backup that had to leave something out doesn't count towards the number kept, so it
+        # can't push the last whole one out (and the folder still can't grow for ever)
+        pruned = self._prune_backups(dest, keep + 1 if (skipped and keep > 0) else keep, backup_notes.kept(dest),
+                                     backup_retention.tiers(self))
         if pruned:
             backup_notes.tidy(dest)
         if self.db is not None:
@@ -4725,9 +4976,18 @@ class ServerManager:
                 pass
         self._audit("backup_create", server_id, files=count, reason=reason)
         result = {"zip_path": str(zip_path), "files": count, "bytes": total, "pruned": pruned}
-        if count == 0:
+        if count == 0 and not skipped:
             result["warning"] = ("No world or config files were found to back up. Set the "
                                  "save folder for this server (\"savePaths\") so backups capture the world.")
+        elif skipped:
+            names = "; ".join("%s %s" % (x["file"], x["why"]) for x in skipped[:3])
+            more = " and %d more" % (len(skipped) - 3) if len(skipped) > 3 else ""
+            result["warning"] = ("This backup is missing %d file%s: %s%s. It doesn't count towards the backups "
+                                 "kept, so an older whole one stays. If the server "
+                                 "was running, a file may have been busy: try again when it's stopped."
+                                 % (len(skipped), "" if len(skipped) == 1 else "s", names, more))
+            result["skipped"] = skipped
+            print("[WARN] backup of %s: %s" % (server_id, result["warning"]))
         return result
 
     def mirror_backup(self, server_id, zip_path, keep=None) -> dict:
@@ -4879,8 +5139,13 @@ class ServerManager:
                 removed += 1
             except OSError:
                 pass
-        pre = sorted(folder.glob("pre_restore_*.zip"), key=lambda f: f.stat().st_mtime, reverse=True)
-        for old in pre[5:]:
+        # safety backups made before a restore: the newest 5 whole-world ones, and the newest 20 one-file
+        # ones (ARK: one player or tribe put back), counted apart; one marked "keep" is never removed
+        pre = sorted((f for f in folder.glob("pre_restore_*.zip") if f.name not in protect),
+                     key=lambda f: f.stat().st_mtime, reverse=True)
+        one = [f for f in pre if f.name.startswith("pre_restore_one_")]
+        whole = [f for f in pre if not f.name.startswith("pre_restore_one_")]
+        for old in whole[5:] + one[20:]:
             try:
                 old.unlink()
             except OSError:
@@ -4956,6 +5221,13 @@ class ServerManager:
         if self.is_running(server_id):
             raise RuntimeError("Stop " + (srv.get("name") or "the server")
                                + " before restoring a backup (it would overwrite the restored files).")
+        sharing = [s for s in self.load_servers() if s.get("id") != server_id
+                   and os.path.normcase(os.path.normpath(s.get("directory") or "")) ==
+                   os.path.normcase(os.path.normpath(srv.get("directory") or "")) and self.is_running(s["id"])]
+        if sharing and srv.get("directory"):
+            raise RuntimeError("Stop %s too before restoring: %s runs from the same install folder and shares its "
+                               "settings files." % (", ".join(s.get("name") or s["id"] for s in sharing),
+                                                    "it" if len(sharing) == 1 else "they"))
         busy = self._busy_state(server_id)
         if busy:
             what = {"restarting": "about to restart after a crash", "restoring": "already being restored"}.get(
@@ -5054,6 +5326,9 @@ class ServerManager:
             names = z.namelist()
             external = self._restore_external(zp, z, srv, external_map)
             ents = restore_plan.entries(z, directory, external, self._backup_source_prefixes(srv))
+            not_mine = restore_plan.ark_other_maps(self, srv)
+            if not_mine is not None:        # ARK: another map's saves in the same install stay as they are
+                ents = [e for e in ents if not not_mine(e[0])]
             try:
                 for n, _c, target in ents:
                     os.makedirs(os.path.dirname(target), exist_ok=True)
@@ -5069,7 +5344,7 @@ class ServerManager:
         removed = 0
         if pre:
             removed = restore_plan.remove_newer(pre, directory, covered, written,
-                                                self._backup_source_prefixes(srv))
+                                                self._backup_source_prefixes(srv), skip=not_mine)
         self._audit("backup_restore", server_id, backup=str(zp), files=restored, removed=removed)
         return {"restored": restored, "removed": removed, "pre_backup": pre}
 

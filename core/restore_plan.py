@@ -14,6 +14,7 @@ Windows user folder may hold other servers' worlds too).
 """
 
 import json
+import re
 import os
 import zipfile
 from pathlib import PurePosixPath
@@ -132,7 +133,8 @@ def world_roots(names: Iterable[str], prefixes, directory: str = "", external=No
     return out
 
 
-def remove_newer(pre_zip: str, directory: str, covered: Set[str], written: Set[str], prefixes) -> int:
+def remove_newer(pre_zip: str, directory: str, covered: Set[str], written: Set[str], prefixes,
+                 skip=None) -> int:
     """Remove world files that exist now (they're in the safety backup `pre_zip`) but
     weren't in the restored backup, inside the world folders that backup covers."""
     removed = 0
@@ -152,6 +154,10 @@ def remove_newer(pre_zip: str, directory: str, covered: Set[str], written: Set[s
             target = target_for(n, directory, external)
             if not target or norm(target) in written or not os.path.isfile(target):
                 continue
+            if target.lower().endswith(NEVER_RESTORE):
+                continue        # a restore never writes these back, so it must never remove them either
+            if skip is not None and skip(n):
+                continue        # another server's file (ARK: another map in the same install)
             try:
                 safe_write.remove(target)
                 removed += 1
@@ -206,3 +212,41 @@ def entries(z: zipfile.ZipFile, directory: str, external: Dict[str, str],
         if t is not None:
             out.append((n, c, t))
     return out
+
+
+def ark_other_maps(mgr, srv: dict):
+    """For an ARK map that shares its install with other maps: a test that says whether a file in a
+    backup belongs to one of the other maps (its save folder or map name is in the path, and this
+    map's isn't). None when nothing is shared. Restoring one map then leaves the others' saves alone."""
+    try:
+        from core.ark_cluster import is_ark, _norm
+    except Exception:
+        return None
+    if not is_ark(srv):
+        return None
+    d = _norm(srv.get("directory") or "")
+    others = [s for s in mgr.load_servers() if s.get("id") != srv.get("id") and is_ark(s)
+              and _norm(s.get("directory") or "") == d]
+    if not others:
+        return None
+
+    def marks(s):
+        args = s.get("launchArgs") or ""
+        out = set()
+        m = re.search(r"(?i)-AltSaveDirectoryName=(\"[^\"]*\"|\S+)", args)
+        if m:
+            out.add(m.group(1).strip('"').lower())
+        first = args.strip().split(" ", 1)[0].split("?", 1)[0].strip('"')
+        if first:
+            out.add(first.lower())
+        return out
+    mine = marks(srv)
+    theirs = set().union(*(marks(s) for s in others)) - mine
+    if not theirs:
+        return None
+
+    def other(name: str) -> bool:
+        parts = {p.lower() for p in name.replace("\\", "/").split("/") if p}
+        parts |= {os.path.splitext(p)[0] for p in list(parts)}
+        return bool(parts & theirs) and not (parts & mine)
+    return other

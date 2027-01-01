@@ -30,7 +30,10 @@ MAX_SCAN_FOUND = 1500
 MODS_REL = os.path.join("ShooterGame", "Binaries", "Win64", "ShooterGame", "Mods")
 
 _CLS = re.compile(r"^[A-Za-z][A-Za-z0-9_\-]{2,150}$")
-_PATH = re.compile(r"(/Game/[^'\"\s|,;)]+)")
+# A blueprint path. ASA mods are plugins, so theirs start at the mod's own mount point
+# (Blueprint'/ThornyMod/Dinos/Thorn_Character_BP.Thorn_Character_BP'), not at /Game/.
+_PATH = re.compile(r"Blueprint'(/[A-Za-z0-9_\-]+/[^'\"\s|,;)]+)'|(/Game/[^'\"\s|,;)]+)"
+                   r"|(?<![\w:/.])(/[A-Za-z][A-Za-z0-9_\-]*/[^'\"\s|,;)]*?[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+)(?=['\"\s|,;)]|$)")
 _TOKEN = re.compile(r"[A-Za-z][A-Za-z0-9_\-]{3,150}")
 _COMMANDS = {"cheat", "admincheat", "summon", "summontamed", "spawndino", "gmsummon", "giveitem", "giveitemtoplayer",
              "giveitemset", "forcetame", "blueprint", "blueprintgeneratedclass", "scriptcommand"}
@@ -102,7 +105,7 @@ def parse(text: str, default_kind: Optional[str] = None) -> dict:
         cls, name, hint = "", "", None
         m = _PATH.search(line)
         if m:
-            cls = class_from_path(m.group(1))
+            cls = class_from_path(next(g for g in m.groups() if g))
             name = _name_before(line, m.start())
         else:
             words = [w.strip("\"'(),;") for w in line.split()]

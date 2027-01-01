@@ -94,16 +94,40 @@ def redact(value: Any) -> Any:
         return out
     if isinstance(value, list):
         return [redact(v) for v in value]
-    if isinstance(value, str) and "assword=" in value:
-        import re
-        return re.sub(r"(?i)(password=)[^\s?&]+", r"\1***", value)
+    if isinstance(value, str) and _SECRET_OPT.search(value):
+        return _SECRET_OPT.sub(lambda m: m.group(1) + m.group(2) + "***", value)
     return value
+
+
+def restore_masked(new: str, old: str) -> str:
+    """Launch options sent back from the web panel carry *** where redact() hid a password: put the
+    stored value back, so saving the Settings form never turns a password into ***."""
+    if "***" not in (new or ""):
+        return new
+    kept = {}
+    for m in _SECRET_OPT.finditer(old or ""):
+        kept.setdefault(m.group(1).lower(), m.group(3))
+
+    def back(m):
+        if m.group(3) == "***" and m.group(1).lower() in kept:
+            return m.group(1) + m.group(2) + kept[m.group(1).lower()]
+        return m.group(0)
+    return _SECRET_OPT.sub(back, new)
+
+
+# A secret in launch options, whatever the game's style: ?ServerAdminPassword=x (ARK), -password x
+# (Valheim), -adminpassword x (Project Zomboid), +rcon_password x (Source games), -PSW=x (Soulmask).
+# Only "password=" used to be masked, so the others went to every web role, access key and linked PC.
+import re as _re
+_SECRET_OPT = _re.compile(
+    r"(?i)((?<![\w])[-+?&]?[\w.]*(?:password|passwd|pass|psw|pwd|secret|token|api_?key))"
+    r"(\s*=\s*|:(?!\\)|\s+)(?![-+]\w)(\"[^\"]*\"|[^\s?&\"]+)")
 
 
 # Actions that only read state; they are not written to the audit log.
 READ_ONLY = {
     "agent.ping", "server.list", "server.get", "server.status", "logs.tail", "ports.list",
-    "ports.conflicts", "backup.list", "settings.get", "audit.list", "plugins.list",
+    "ports.conflicts", "backup.list", "ark.backup_people", "settings.get", "audit.list", "plugins.list",
     "presets.list", "templates.list", "templates.preview", "templates.export", "metrics.history", "health.check_all", "ai.health", "ai.log_insight",
     "server.check_update", "server.players", "games.list", "schedules.get", "schedules.overview",
     "schedules.switchable", "mods.list", "mods.check", "mods.updates", "mods.search", "metrics.series", "metrics.sparklines", "server.connect_info", "server.reach", "server.game_settings", "server.quick_commands", "server.web_access",
@@ -320,6 +344,8 @@ class ApiLayer:
                 self._sid(p), p.get("dest_dir") or None, reason=p.get("reason", "manual")),
             "backup.list": lambda p: self._backup_list(p),
             "backup.restore": self._handle_backup_restore,
+            "ark.backup_people": lambda p: self._ark_people("in_backup", p),
+            "ark.restore_person": lambda p: self._ark_people("restore", p),
             "backup.note": lambda p: self._backup_note("set_note", p, p.get("note") if "note" in p else None,
                                                        bool(p["keep"]) if "keep" in p else None),
             "backup.delete": lambda p: self._backup_note("delete", p),
@@ -986,6 +1012,18 @@ class ApiLayer:
             raise ApiError("bad_request", str(e))
         return {"job": jid}
 
+    def _ark_people(self, fn, params):
+        """One ARK player or tribe from a backup (core/ark_profiles.py)."""
+        from core import ark_profiles
+        sid = self._sid(params)
+        try:
+            if fn == "in_backup":
+                return ark_profiles.in_backup(self.mgr, sid, str(self._req(params, "backup_path")))
+            return ark_profiles.restore(self.mgr, sid, str(self._req(params, "backup_path")),
+                                        str(self._req(params, "file")), user=params.get("user", "api"))
+        except (ValueError, RuntimeError) as e:
+            raise ApiError("bad_request", str(e))
+
     def _handle_backup_restore(self, params):
         sid = self._sid(params)
         import os
@@ -1085,6 +1123,7 @@ class ApiLayer:
                     any(ord(c) < 32 for c in v):
                 raise ApiError("bad_value", f"{k} can't contain line breaks or hidden characters")
             if k == "launchArgs":
+                v = restore_masked(v, srv.get("launchArgs") or "")
                 import server_manager as _sm
                 exe = str(srv.get("executable") or "")
                 bad = _sm.unsafe_for_cmd(v) if exe.lower().endswith((".bat", ".cmd")) else None

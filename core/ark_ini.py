@@ -216,6 +216,15 @@ def _fold_duplicates(lines: List[str], section: str) -> List[str]:
     return out
 
 
+def _bare(k: str):
+    """(prefix, key) for an Unreal ini key: "+NPCReplacements" adds to a list, ".Key" adds even a
+    repeat, "-Key" takes a value out. Tofu reads "+" and "." lines like plain ones."""
+    k = k.strip()
+    if k[:1] in "+.-" and len(k) > 1:
+        return k[0], k[1:].strip()
+    return "", k
+
+
 def read_key(path: str, key: str, section: str = SECTION) -> List[str]:
     lines = _fold_duplicates(_read(path), section)
     b = _section_bounds(lines, section)
@@ -224,7 +233,8 @@ def read_key(path: str, key: str, section: str = SECTION) -> List[str]:
     out = []
     for line in lines[b[0] + 1:b[1]]:
         k, sep, v = line.partition("=")
-        if sep and k.strip().lower() == key.lower():
+        pre, bare = _bare(k)
+        if sep and pre != "-" and bare.lower() == _bare(key)[1].lower():
             out.append(v.strip())
     return out
 
@@ -241,11 +251,11 @@ def write_keys(path: str, values: Dict[str, Optional[List[str]]], section: str =
         b = (len(lines) - 1, len(lines))
     start, end = b
     body = lines[start + 1:end]
-    wanted = {k.lower(): (k, v or []) for k, v in values.items()}
+    wanted = {_bare(k)[1].lower(): (k, v or []) for k, v in values.items()}
     out, placed = [], set()
     for line in body:
         k, sep, _v = line.partition("=")
-        lk = k.strip().lower()
+        lk = _bare(k)[1].lower()           # "+Key=", ".Key=" and "-Key=" lines are replaced too
         if sep and lk in wanted:
             if lk not in placed:
                 placed.add(lk)
@@ -447,7 +457,7 @@ def _entry_struct(e: dict, where: str) -> Optional["Struct"]:
     out = Struct([("EntryWeight", max(0.0001, _num(e.get("weight"), 1.0)))])
     if items:
         out.append(("ItemClassStrings", [Quoted(c) for c, _w in items]))
-        out.append(("ItemsWeights", [float(w or 1.0) for _c, w in items]))
+        out.append(("ItemsWeights", [(1.0 if w is None or w == "" else float(w)) for _c, w in items]))
     out.extend([("MinQuantity", qmin), ("MaxQuantity", qmax), ("MinQuality", lmin), ("MaxQuality", lmax),
                 ("bForceBlueprint", bp >= 1.0), ("ChanceToBeBlueprintOverride", bp)])
     out.extend(keep)

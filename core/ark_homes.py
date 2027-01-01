@@ -28,10 +28,12 @@ def _map_name(s: dict) -> str:
 
 def _groups(members: List[dict]) -> List[List[dict]]:
     """Maps grouped by install folder, in cluster order."""
-    from core.ark_cluster import _norm
+    from core.ark_cluster import _norm, _real
     out: Dict[str, List[dict]] = {}
     for s in members:
-        out.setdefault(_norm(s.get("directory") or ""), []).append(s)
+        d = s.get("directory") or ""
+        # the real place: an install reached through a link or a subst drive is the same Game.ini
+        out.setdefault(_real(d) if d else _norm(d), []).append(s)
     return list(out.values())
 
 
@@ -152,9 +154,8 @@ def save(mgr, server_id: str, homes: Dict[str, List[str]], user: str = "system")
                 rules.append(cur)
                 by[cls.lower()] = cur
                 dirty = True
-            elif cur.get("to"):
-                cur["to"] = ""
-                dirty = True
+            elif cur.get("to") and cls not in kept_replaced:
+                kept_replaced.append(cls)       # replaced by another creature here: that rule stays
         if dirty:
             ark_ini.save(path, spawns=rules)
             changed_maps.extend(_map_name(s) for s in grp)

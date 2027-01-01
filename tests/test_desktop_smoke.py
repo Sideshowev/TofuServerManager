@@ -536,7 +536,7 @@ class DesktopSmokeTests(unittest.TestCase):
             _show_status=lambda m: calls.append(m), _spawn_agent=lambda: calls.append("spawn"),
             _auto_start_eligible_servers=lambda skip=(): calls.append("autostart"),
             _start_discord_here=lambda: calls.append("discord"),
-            _watchdog_starting=lambda: True)
+            _watchdog_starting=lambda: True, _take_local_mode=lambda: True)
         with mock.patch.object(app_mod.time, "time", side_effect=[0, 100, 100]), \
                 mock.patch.object(app_mod.time, "sleep", lambda s: None):
             app_mod.TofuApp._startup_engine(fake)
@@ -551,6 +551,15 @@ class DesktopSmokeTests(unittest.TestCase):
             app_mod.TofuApp._startup_engine(fake)
         self.assertIn("autostart", calls)
         self.assertTrue(fake._local_mode)
+        calls.clear()
+        fake._take_local_mode = lambda: False              # another window already runs them
+        with mock.patch.object(app_mod.time, "time", side_effect=[0, 100, 100]), \
+                mock.patch.object(app_mod.time, "sleep", lambda s: None):
+            app_mod.TofuApp._startup_engine(fake)
+        self.assertNotIn("autostart", calls)
+        self.assertNotIn("discord", calls)
+        self.assertFalse(fake._local_mode)
+        self.assertIn("Another Tofu window", calls[-1])
 
     def test_players_window(self):
         from ui.players_dialog import PlayersWindow

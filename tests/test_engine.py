@@ -2242,7 +2242,8 @@ class PortPlanTests(unittest.TestCase):
         (d["mc"] / "server.properties").write_text("server-port=7777\n")
         pairs = port_plan.clash_pairs(m)
         names = sorted(tuple(p["names"]) for p in pairs)
-        self.assertIn(("ASE 1", "ASE 2"), names)       # 7777/27015/27020 all shared
+        # 7777/27015 shared (27020 too, but RCON is off on both, so nothing listens there)
+        self.assertTrue(any({"ASE 1", "ASE 2"} <= set(n) for n in names), names)
         self.assertIn(("VH1", "VH2"), names)           # 2456-2458 overlaps 2457-2459
         self.assertTrue(any("Conan" in n for n in names))
         res = port_plan.fix_all(m, check_os=False)

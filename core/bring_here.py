@@ -317,6 +317,13 @@ def bring(mgr, entry: dict, base_dir: str, backup: Optional[str] = None, dir_mem
     v = backup_check.verify_zip(p["backup"]["path"], deep=False)
     if not v["ok"]:
         raise RuntimeError("The backup is damaged: %s" % "; ".join(v["problems"]))
+    brought_now = dir_memo.setdefault("__brought__", []) if dir_memo is not None else []
+    taken_by, occupied = _external_in_use(mgr, p["external"], skip_ids=brought_now)
+    if taken_by:
+        folder, other = taken_by[0]
+        raise RuntimeError("%s keeps saves in %s, and %s here already keeps its world there - bringing it over "
+                           "would write over that world, so nothing was changed. Move that server's saves "
+                           "elsewhere first, or add this one by hand and use Restore." % (srv.get("name"), folder, other))
     os.makedirs(p["directory"], exist_ok=True)
     with mgr._lock:
         servers = mgr.load_servers()
@@ -327,6 +334,7 @@ def bring(mgr, entry: dict, base_dir: str, backup: Optional[str] = None, dir_mem
         servers.append(srv)
         mgr.save_servers(servers)
     sid = srv["id"]
+    brought_now.append(sid)
     mgr._audit("server_bring_here", sid, source=entry.get("key"), backup=p["backup"]["name"])
     progress("Copying the backup here")
     local = mgr.config_path.parent / "backups" / sid
@@ -361,11 +369,62 @@ def bring(mgr, entry: dict, base_dir: str, backup: Optional[str] = None, dir_mem
         installed.add(_norm(p["directory"]))
         if k == "hytale":
             notes.append("Sign the Hytale server in again on this PC (Checkup shows the button).")
+    for i, folder in enumerate(occupied):        # files no server here claims: keep a copy first
+        progress("Keeping a copy of what's already in %s" % folder)
+        kept = local / ("pre_restore_bring_%s_%d.zip" % (time.strftime("%Y%m%d_%H%M%S"), i + 1))
+        _zip_folder(folder, str(kept))
+        notes.append("%s already held files; a copy was kept as %s before the world was put there."
+                     % (folder, kept.name))
     progress("Restoring the world")
     r = mgr.restore_server_world(sid, str(dest), external_map=p["external"], safety_backup=False)
     notes.append("Restored %d files from %s." % (r["restored"], p["backup"]["name"]))
     return {"server_id": sid, "name": srv["name"], "directory": p["directory"], "notes": notes,
             "warnings": p["warnings"]}
+
+
+def _has_files(folder: str) -> bool:
+    for _root, _dirs, files in os.walk(folder):
+        if files:
+            return True
+    return False
+
+
+def _external_in_use(mgr, external: Dict[str, str], skip_ids=()):
+    """([(folder, server name)], [folder]): the save folders a brought-over server would write into
+    that a server here already uses (its own folder, or a save folder it keeps outside it), and the
+    ones that already hold files no server here claims."""
+    from core import restore_plan
+    claims = []
+    for s in mgr.load_servers():
+        if s.get("id") in skip_ids:                  # brought over in this same go (maps sharing a cluster folder)
+            continue
+        roots = [s.get("directory") or ""]
+        try:
+            roots += [full for pre, full in mgr._backup_sources(s) if pre.startswith("_external/")]
+        except Exception:
+            pass
+        claims += [(restore_plan.norm(str(r)), s.get("name") or s.get("id")) for r in roots if r]
+    taken, occupied = [], []
+    for folder in sorted(set(str(v) for v in (external or {}).values())):
+        nf = restore_plan.norm(folder)
+        owner = next((name for root, name in claims
+                      if nf == root or nf.startswith(root.rstrip("/\\") + os.sep) or
+                      root.startswith(nf.rstrip("/\\") + os.sep)), None)
+        if owner and os.path.isdir(folder) and _has_files(folder):
+            taken.append((folder, owner))
+        elif os.path.isdir(folder) and _has_files(folder):
+            occupied.append(folder)
+    return taken, occupied
+
+
+def _zip_folder(folder: str, dest: str) -> None:
+    import zipfile
+    with zipfile.ZipFile(dest + ".partial", "w", zipfile.ZIP_DEFLATED, allowZip64=True) as z:
+        for root, _dirs, files in os.walk(folder):
+            for f in files:
+                full = os.path.join(root, f)
+                z.write(full, os.path.relpath(full, folder))
+    os.replace(dest + ".partial", dest)
 
 
 def start(mgr, picks: List[dict], base_dir: str, folder: Optional[str] = None, trusted: bool = True) -> str:

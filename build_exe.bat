@@ -14,6 +14,13 @@ set RESULT=1
 if not exist logs mkdir logs
 echo Installing build tools (first time only)...
 %PYTHON% -m pip install -q -r requirements.txt pyinstaller
+if errorlevel 1 (
+  REM a Python installed for all users under Program Files can't take packages without admin rights
+  echo Trying again for this Windows user only...
+  %PYTHON% -m pip install -q --user -r requirements.txt pyinstaller
+)
+%PYTHON% -m PyInstaller --version >nul 2>&1
+if errorlevel 1 goto nobuildtools
 echo Building - this takes a minute or two...
 REM a leftover exe from an earlier build must not pass for a fresh one
 if exist build\out\TofuSM.exe del /q build\out\TofuSM.exe
@@ -50,6 +57,14 @@ set RESULT=1
 echo.
 echo BUILD OK, but dist\TofuSM.exe couldn't be replaced (something has it locked).
 echo The new exe is at build\out\TofuSM.exe - close Tofu and copy it over.
+goto end
+
+:nobuildtools
+set RESULT=1
+echo.
+echo BUILD FAILED - the build tools couldn't be installed, so nothing was built or changed.
+echo Check that Python is installed from python.org (not the Microsoft Store shortcut) and that
+echo this PC is online, then run this again. The lines above say what pip ran into.
 goto end
 
 :failed

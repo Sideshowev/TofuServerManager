@@ -320,10 +320,15 @@ def _fmt_bool(new: bool, old: str) -> str:
 
 
 def _fmt_float(new: float, old: str) -> str:
+    """The file's own look (1.000000 stays six places), but never fewer places than the value needs:
+    keeping only the old count turned a typed 2.25 into 2.2 and 0.05 into 0.1."""
     m = re.fullmatch(r"-?\d*\.(\d+)", (old or "").strip())
-    if m:
-        return ("%." + str(len(m.group(1))) + "f") % new
     txt = repr(float(new))
+    if m:
+        from decimal import Decimal
+        plain = format(Decimal(txt), "f")               # 1e-07 -> 0.0000001
+        need = len(plain.split(".", 1)[1]) if "." in plain else 0
+        return ("%." + str(max(len(m.group(1)), need)) + "f") % new
     return txt[:-2] if txt.endswith(".0") and "." not in (old or ".") else txt
 
 
@@ -407,6 +412,9 @@ def scan(lines: List[str], fmt: str) -> List[dict]:
     section = None
     depth = 0
     ystack: List[Tuple[int, str]] = []
+    if fmt == "xmlprop":
+        from core.xml_comments import blank_lines
+        live = blank_lines(lines)           # a commented-out <property> isn't a setting
     for i, line in enumerate(lines):
         s = line.strip()
         if not s:
@@ -476,7 +484,7 @@ def scan(lines: List[str], fmt: str) -> List[dict]:
                     break
                 pos += 1
         elif fmt == "xmlprop":
-            for m in re.finditer(r'<property\s+name="([^"]+)"\s+value="([^"]*)"', line):
+            for m in re.finditer(r'<property\s+name="([^"]+)"\s+value="([^"]*)"', live[i]):
                 import html as _html
                 entries.append({"line": i, "section": None, "key": m.group(1), "value": _html.unescape(m.group(2)),
                                 "start": m.start(2), "end": m.end(2), "quoted": True, "readonly": False})
@@ -553,8 +561,8 @@ def _multi_groups(entries: List[dict]) -> "OrderedDict[tuple, List[dict]]":
 # JSON (structured)
 # --------------------------------------------------------------------------- #
 def _json_load(path: str):
-    with open(path, encoding="utf-8-sig") as f:
-        text = f.read()
+    from core import text_codec
+    text, _enc = text_codec.read(path)       # UTF-16 (Assetto Corsa Competizione), a BOM, old code pages
     try:
         return json.loads(text, object_pairs_hook=OrderedDict), True, text
     except ValueError:
@@ -698,6 +706,10 @@ def form(mgr, server_id: str, file_id: str) -> dict:
         else:
             lines, _, _ = _read(path)
             entries = scan(lines, fmt)
+            from core import java_props
+            if java_props.applies(srv, path):          # Minecraft reads \: \u00A7 ... as Java does
+                for e in entries:
+                    e["value"] = java_props.unescape(e["value"])
             groups = _multi_groups(entries)
             for e in entries:
                 if e.get("multi"):
@@ -908,6 +920,9 @@ def save(mgr, server_id: str, file_id: str, changes: Dict[str, object], user: st
     if fmt == "json":
         _save_json(path, plan)
     else:
+        from core import java_props
+        if java_props.applies(srv, path):
+            plan = [(f, pyval, java_props.escape(text) if isinstance(text, str) else text) for f, pyval, text in plan]
         _save_lines(path, fmt, plan, cfg_eq=_cfg_eq_style(srv, path))
     _verify(mgr, server_id, file_id, path, plan, original)
     mgr._audit("game_settings", server_id, user=user, file=current["path"], keys=[f["key"] for f, _, _ in plan][:50])
@@ -980,7 +995,14 @@ def rewritten_on_exit(path: str) -> bool:
     """Unreal Engine servers (ARK, Palworld, Conan, Satisfactory, Mordhau ...) write
     Saved/Config/... back when they shut down."""
     p = path.replace("\\", "/").lower()
-    return "/saved/config/" in p
+    if "/saved/config/" in p:
+        return True
+    # Unreal Engine 2 and 3 servers save their ini files when they shut down too: Killing Floor 2
+    # (KFGame/Config/PCServer-*.ini), Chivalry (UDKGame/Config/PCServer-*.ini), Rising Storm 2
+    # (ROGame/Config/ROGame*.ini), Killing Floor (System/KillingFloor.ini)
+    name = p.rsplit("/", 1)[-1]
+    return ("/config/pcserver-" in p or ("/rogame/config/" in p and name.startswith("rogame"))
+            or p.endswith("/system/killingfloor.ini"))
 
 
 def _pending_path(mgr, server_id: str) -> str:
@@ -1159,10 +1181,16 @@ def _save_json(path: str, plan):
                 cur[k] = OrderedDict()
             cur = cur[k]
         cur[keys[-1]] = pyval
+    enc, nl = None, "\n"
     if os.path.isfile(path):
+        from core import text_codec
+        old, enc = text_codec.read(path)
+        nl = "\r\n" if "\r\n" in old else "\n"
         safe_write.backup(path)
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    safe_write.write_text(path, json.dumps(data, indent=indent if indent != "\t" else "\t", ensure_ascii=False))
+    out = json.dumps(data, indent=indent if indent != "\t" else "\t", ensure_ascii=False).replace("\n", nl)
+    from core import text_codec
+    safe_write.write_bytes(path, text_codec.encode(out, enc))      # the file's own encoding and line ends
 
 
 # JSON with comments (JSONC): values are found by position and replaced in the text,
@@ -1351,7 +1379,7 @@ def _save_repeated(lines: List[str], fmt: str, sec, key: str, rows: List[str]) -
 
 # Arma-engine .cfg files (DayZ serverDZ.cfg, Arma 3 server.cfg) are "key = value;"; Source and
 # GoldSrc server.cfg files are "key value". A file that already has lines keeps its own style.
-_CFG_EQ_GAMES = ("223350", "233780")
+_CFG_EQ_GAMES = ("223350", "233780", "33905")      # DayZ, Arma 3, Arma 2: key = value;
 
 
 def _cfg_eq_style(srv: dict, path: str) -> bool:

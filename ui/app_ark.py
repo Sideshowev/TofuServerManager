@@ -568,12 +568,12 @@ class ArkDialogsMixin:
                 if s.get("clusterId") == cid:
                     friendly = s.get("arkFriendly", "")
                     settings["serverNames"][friendly] = server_name_val
-            dlg.destroy()
             try:
                 changed = self.manager.apply_cluster_settings(cid, settings)
             except Exception as e:
-                messagebox.showerror("Apply failed", str(e))
+                messagebox.showerror("Apply failed", str(e), parent=dlg)     # the window stays, with what was typed
                 return
+            dlg.destroy()
             self.refresh_servers()
             self._toast("Cluster Settings", "Updated " + str(changed) + " servers.")
 

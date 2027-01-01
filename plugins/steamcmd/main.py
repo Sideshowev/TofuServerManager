@@ -135,8 +135,8 @@ class SteamCmdPlugin(ManagedServerPlugin):
         try:        # worlds kept in the Windows user's folders (Valheim, Project Zomboid ...)
             from core import save_places
             out += save_places.paths(srv)
-        except Exception:
-            pass
+        except Exception as e:          # never silent: a backup without the world looks like a backup
+            print("[WARN] couldn't find where %s keeps its world: %s" % (srv.get("name") or "a server", e))
         return out
 
     def log_candidates(self, srv: Dict[str, Any]) -> List[str]:

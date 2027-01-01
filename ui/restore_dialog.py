@@ -30,10 +30,11 @@ def _error(parent, text) -> None:
     messagebox.showerror("Backup", text, parent=parent)
 
 
-def pick_backup(app, theme, backups, check=None, initial_dir="", manage=None):
+def pick_backup(app, theme, backups, check=None, initial_dir="", manage=None, people=None):
     """Shows a list; returns the chosen zip path or None.
     manage: optional {"keep": fn(name, bool), "note": fn(name, text), "delete": fn(name),
-    "reload": fn() -> backups} so the same window can keep, note and delete backups."""
+    "reload": fn() -> backups} so the same window can keep, note and delete backups.
+    people: optional fn(path) - ARK: put back one player or tribe from that backup."""
     t = theme
     result = {"path": None}
     dlg = ctk.CTkToplevel(app)
@@ -92,6 +93,10 @@ def pick_backup(app, theme, backups, check=None, initial_dir="", manage=None):
             ctk.CTkButton(row, text="Restore this", width=100, fg_color=t["accent_blue"],
                           command=lambda p=b["path"]: (result.update(path=p), dlg.destroy())).pack(side="right",
                                                                                                   padx=8)
+            if people:
+                ctk.CTkButton(row, text="One player...", width=96, fg_color="transparent", border_width=1,
+                              border_color=t["border"],
+                              command=lambda p=b["path"]: people(p)).pack(side="right", padx=2)
             if manage and here:
                 if not b.get("keep"):
                     ctk.CTkButton(row, text="Delete", width=60, fg_color="transparent", border_width=1,

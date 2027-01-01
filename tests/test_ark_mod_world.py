@@ -197,9 +197,11 @@ class HomesTests(unittest.TestCase):
         res = ark_homes.save(m, island, {"Rex_Character_BP_C": [island, rag, se]})
         self.assertIn("Raptor_Character_BP_C", p.read_text())
         self.assertIn("replaced", res["note"])
-        # ...and loses it when set to never spawn there
-        ark_homes.save(m, island, {"Rex_Character_BP_C": [island, rag]})
-        self.assertIn('FromClassName="Rex_Character_BP_C",ToClassName=""', p.read_text())
+        # ...and when the row is saved with that map unticked (the grid shows a replaced map unticked):
+        # the replacement stays, it isn't turned into "never spawns" (found in a review on Jan 1)
+        res = ark_homes.save(m, island, {"Rex_Character_BP_C": [island, rag]})
+        self.assertIn('FromClassName="Rex_Character_BP_C",ToClassName="Raptor_Character_BP_C"', p.read_text())
+        self.assertIn("replaced", res["note"])
 
     def test_maps_that_share_an_install_cannot_be_set_apart(self):
         _e, m, ids, _ = cluster(own=("Scorched Earth",))

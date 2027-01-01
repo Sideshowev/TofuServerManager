@@ -109,13 +109,82 @@ class OwnInstallCopyTests(unittest.TestCase):
 
     def test_health_page_finds_what_an_older_copy_brought_along(self):
         # what 1.1.4 and older left behind: a map's own folder with a copy of another game in it
+        import shutil
         new = Path(self.ac.separate(self.m, self.ids["Ragnarok"])["target"])
-        _put(new / "7DaysToDie" / "7DaysToDieServer.exe", "copy")
+        shutil.copytree(self.root / "7DaysToDie", new / "7DaysToDie")       # what 1.1.4 did
+        _put(new / "Only here" / "Game.exe", "not a copy")                   # no original anywhere: stays
         chk = self.ac.check(self.m, self.ids["Ragnarok"])
-        hit = [i for i in chk["issues"] if "aren't ARK's" in i["title"] and str(new) in i["title"]]
+        hit = [i for i in chk["issues"] if "Copies of other games" in i["title"] and str(new) in i["title"]]
         self.assertEqual(len(hit), 1, chk["issues"])
-        self.assertIn("no server in Tofu runs from them: 7DaysToDie", hit[0]["fix"])
+        self.assertIn("7DaysToDie was copied here", hit[0]["fix"])
+        self.assertEqual(hit[0]["action"], "remove_copies")
         self.assertEqual(hit[0]["servers"], [self.ids["Ragnarok"]])
+        rest = [i for i in chk["issues"] if "aren't ARK's" in i["title"] and str(new) in i["title"]]
+        self.assertEqual(len(rest), 1)
+        self.assertIn("Only here", rest[0]["fix"])
+        self.assertNotIn("7DaysToDie", rest[0]["fix"])
+
+    def test_the_copies_are_removed_and_nothing_else(self):
+        new = Path(self.ac.separate(self.m, self.ids["Ragnarok"])["target"])
+        _put(new / "7DaysToDie" / "7DaysToDieServer.exe", "copy" * 1000)
+        _put(new / "Valheim" / "steamapps" / "appmanifest_896660.acf", "v")
+        _put(new / "Only here" / "Game.exe", "not a copy")
+        self.m.is_running = lambda sid: sid == self.ids["Ragnarok"]
+        with self.assertRaisesRegex(RuntimeError, "Stop ARK - Ragnarok first"):
+            self.ac.fix(self.m, self.ids["Ragnarok"], "remove_copies")
+        self.assertTrue((new / "7DaysToDie").exists())
+        self.m.is_running = lambda sid: False
+        r = self.ac.fix(self.m, self.ids["The Island"], "remove_copies")      # any map of the cluster
+        self.assertIn("Removed 2 copied folders", r["note"])
+        self.assertFalse((new / "7DaysToDie").exists())
+        self.assertFalse((new / "Valheim").exists())
+        self.assertTrue((new / "Only here" / "Game.exe").is_file())
+        self.assertTrue((new / "ShooterGame" / "Binaries" / "Win64" / "ArkAscendedServer.exe").is_file())
+        self.assertTrue((self.root / "7DaysToDie" / "7DaysToDieServer.exe").is_file())      # the original
+        self.assertTrue((self.root / "Valheim" / "valheim_server_Data" / "level0").is_file())
+        self.assertEqual(self.ac.fix(self.m, self.ids["Ragnarok"], "remove_copies")["removed"], [])
+
+    def test_a_folder_with_files_of_its_own_is_not_a_copy(self):
+        import shutil
+        new = Path(self.ac.separate(self.m, self.ids["Ragnarok"])["target"])
+        shutil.copytree(self.root / "Valheim", new / "Valheim")
+        _put(new / "Valheim" / "my_own_notes.txt", "mine")                  # not in the original
+        _put(new / "7DaysToDie" / "7DaysToDieServer.exe", "a different program")
+        self.assertEqual(self.ac.copied_games(self.m, str(new), [str(self.root), str(new)]), [])
+
+    def test_an_install_reached_by_another_path_is_never_cleaned(self):
+        import shutil
+        new = Path(self.ac.separate(self.m, self.ids["Ragnarok"])["target"])
+        shutil.copytree(self.root / "Valheim", new / "Valheim")
+        alias = self.tmp / "alias-of-new"
+        os.symlink(new, alias, target_is_directory=True)
+        self.assertEqual(self.ac.copied_games(self.m, str(alias), [str(self.root), str(alias)]), [])
+        twin = self.tmp / "alias-of-root"                           # the original seen by a second name
+        os.symlink(self.root, twin, target_is_directory=True)
+        self.assertFalse(self.ac._same_place(str(new), str(self.root)))
+        self.assertTrue(self.ac._same_place(str(twin), str(self.root)))
+
+    def test_when_it_cant_tell_which_is_the_original_nothing_counts(self):
+        a, b = self.tmp / "A", self.tmp / "B"
+        for d in (a, b):
+            _put(d / "ShooterGame" / "Binaries" / "Win64" / "ArkAscendedServer.exe")
+            _put(d / "Palworld" / "PalServer.exe")
+        made = self.m.setup_ark_cluster(str(a), "Two", ["Extinction"], settings={})
+        servers = self.m.load_servers()
+        servers.append(dict(made[0], id="x2", name="ARK - Other", directory=str(b), arkFriendly="Other"))
+        self.m.save_servers(servers)
+        self.assertEqual(self.ac.copied_games(self.m, str(a), [str(a), str(b)]), [])
+        self.assertEqual(self.ac.copied_games(self.m, str(b), [str(a), str(b)]), [])
+
+    def test_a_folder_a_server_runs_from_is_never_a_copy(self):
+        new = Path(self.ac.separate(self.m, self.ids["Ragnarok"])["target"])
+        _put(new / "7DaysToDie" / "7DaysToDieServer.exe", "a second server of its own")
+        servers = self.m.load_servers()
+        servers.append({"id": "sd2", "name": "Seven Days 2", "appId": "294420", "directory": str(new / "7DaysToDie")})
+        self.m.save_servers(servers)
+        self.assertEqual(self.ac.copied_games(self.m, str(new), [str(self.root), str(new)]), [])
+        self.ac.fix(self.m, self.ids["Ragnarok"], "remove_copies")
+        self.assertTrue((new / "7DaysToDie" / "7DaysToDieServer.exe").is_file())
 
     def test_a_clean_install_gets_no_such_warning(self):
         clean = self.tmp / "ASA"

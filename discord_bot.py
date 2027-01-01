@@ -99,9 +99,20 @@ def _member_role_ids(user):
     return {r.id for r in getattr(user, "roles", []) or []}
 
 
+_home_guild_id = None       # the Discord server this bot works for (set when it connects)
+
+
+def _in_home(user) -> bool:
+    guild = getattr(user, "guild", None)
+    return X.guild_ok(_home_guild_id, getattr(guild, "id", None))
+
+
 def _is_admin(user):
     """Listed admins and admin roles, plus the Discord server's owner and anyone who may
-    Manage Server (so a fresh install works before anything is configured)."""
+    Manage Server (so a fresh install works before anything is configured) - in the bot's own
+    Discord server only."""
+    if not _in_home(user):
+        return False
     uid = getattr(user, "id", 0)
     guild = getattr(user, "guild", None)
     perms = getattr(user, "guild_permissions", None)
@@ -112,6 +123,8 @@ def _is_admin(user):
 
 def _can_start(user):
     """Anyone may start servers unless start_role_ids is set in discord_config.json."""
+    if not _in_home(user):
+        return False
     return not _start_role_ids or _is_admin(user) or bool(_member_role_ids(user) & _start_role_ids)
 
 
@@ -204,9 +217,16 @@ def _is_alert(msg) -> bool:
 
 
 async def _purge_own_messages(channel, client, limit=UI_PURGE_LIMIT):
-    """Remove the bot's old panel messages: in bulk when it may, else one by one."""
+    """Remove the bot's old panel messages: in bulk when it may, else one by one. Alerts and game-night
+    posts (with their I'm in buttons) stay, when they share the panel's channel."""
+    try:
+        events, _s = _stores()
+        keep = {int(ev["message"]) for ev in events.all().values() if str(ev.get("message") or "").isdigit()}
+    except Exception:
+        keep = set()
+
     def mine(m):
-        return m.author == client.user and not _is_alert(m)
+        return m.author == client.user and not _is_alert(m) and m.id not in keep
     try:
         gone = await channel.purge(limit=limit, check=mine, bulk=True)
         return len(gone)
@@ -1046,8 +1066,17 @@ async def _reuse_panel(channel, mgr, statuses) -> bool:
         return False
 
 
+_panel_channel = None        # where the panel is now (/tofu-setup can move it)
+
+
 async def _build_control_panel(client, channel, mgr):
-    global _header_msg_id
+    global _header_msg_id, _panel_channel
+    old, _panel_channel = _panel_channel, channel
+    if old is not None and getattr(old, "id", None) != getattr(channel, "id", None):
+        try:
+            await _purge_own_messages(old, client)          # the moved panel's old copy goes
+        except Exception as e:
+            print("[WARN] Discord: couldn't clear the old panel in #%s: %s" % (old, e))
     statuses = _visible(mgr, await asyncio.to_thread(mgr.get_all_statuses))
     if await _reuse_panel(channel, mgr, statuses):
         print("[INFO] Discord panel updated in place")
@@ -1079,6 +1108,9 @@ async def _keep_fresh(client, channel, mgr):
     presence = None
     while not client.is_closed():
         await asyncio.sleep(20)
+        # the panel's current channel: after /tofu-setup moved it, refreshing the old one rebuilt the
+        # panel there and saved that, undoing the move within 20 s
+        channel = _panel_channel or channel
         try:
             statuses = _visible(mgr, await asyncio.to_thread(mgr.get_all_statuses))
             names = {s["id"]: s.get("name", s["id"]) for s in statuses}
@@ -1153,8 +1185,19 @@ def _on_mgr_event(event, server_id, info):
 # --------------------------------------------------------------------------- #
 # slash commands
 # --------------------------------------------------------------------------- #
+class _HomeTree(app_commands.CommandTree if app_commands is not None else object):
+    async def interaction_check(self, interaction) -> bool:
+        if X.guild_ok(_home_guild_id, getattr(interaction, "guild_id", None)):
+            return True
+        try:
+            await interaction.response.send_message("This bot works for another Discord server.", ephemeral=True)
+        except Exception:
+            pass
+        return False
+
+
 def _setup_commands(client):
-    tree = app_commands.CommandTree(client)
+    tree = _HomeTree(client)
 
     async def server_ac(interaction, current: str):
         mgr = get_server_manager()
@@ -1462,6 +1505,7 @@ def _setup_commands(client):
                                                     ephemeral=True)
             return
         ev = events.cancel(event)
+        await interaction.response.defer(ephemeral=True)      # the edits below can take past Discord's 3 s
         try:
             ch = await _fetch_channel(interaction.client, ev.get("channel"))
             if ch is not None and ev.get("message"):
@@ -1473,7 +1517,7 @@ def _setup_commands(client):
                         allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False))
         except Exception:
             pass
-        await interaction.response.send_message("Cancelled **%s**." % ev["title"], ephemeral=True)
+        await interaction.followup.send("Cancelled **%s**." % ev["title"], ephemeral=True)
 
     # ------------------------------------------------------------------ admins
     async def admin_only(interaction):
@@ -1716,6 +1760,13 @@ def _make_client(token):
                     print("[WARN] Discord slash commands not added in %s: %s (re-invite the bot with the "
                           "applications.commands scope)" % (g, e))
         ui_channel = await _fetch_channel(client, _ui_channel_id) or await _first_usable_channel(client)
+        global _home_guild_id
+        _home_guild_id = X.home_guild(_cfg.get("guild_id"), getattr(getattr(ui_channel, "guild", None), "id", None),
+                                      [g.id for g in client.guilds])
+        others = [g for g in client.guilds if _home_guild_id and g.id != _home_guild_id]
+        if others:
+            print("[WARN] Discord: the bot is also in %s - it only answers in its own server. In the Discord "
+                  "Developer Portal, turn off Public Bot so nobody else can add it." % ", ".join(str(g) for g in others))
         if ui_channel is None:
             print("[WARN] The bot can't see any channel it may post in - invite it and set channel_id.")
             return
@@ -1747,6 +1798,10 @@ def _make_client(token):
 
     @client.event
     async def on_guild_join(guild):
+        if _home_guild_id and guild.id != _home_guild_id:
+            print("[WARN] Discord: the bot was added to %s, which isn't its own server - it won't answer there. "
+                  "Turn off Public Bot in the Discord Developer Portal." % guild)
+            return
         try:
             tree.copy_global_to(guild=guild)
             await tree.sync(guild=guild)

@@ -113,6 +113,26 @@ class CloudTests(unittest.TestCase):
         self.assertIn("Tofu/a/notes.txt", self.fake.files)
         self.assertIn("Tofu/other-pc/old.zip", self.fake.files)
 
+    def test_an_empty_backups_folder_here_never_empties_the_cloud(self):
+        import shutil
+        C.catch_up(self.m, log=lambda *a: None)
+        self.m.set_setting("backup_cloud_prune", True)
+        before = dict(self.fake.files)
+        shutil.rmtree(self.zips[0].parent)                                  # this PC's backups are gone
+        r = C.catch_up(self.m, log=lambda *a: None)
+        self.assertEqual(r["removed"], 0)
+        self.assertEqual(self.fake.files, before)
+
+    def test_nothing_is_removed_while_a_kept_backup_is_not_in_the_cloud_yet(self):
+        C.catch_up(self.m, log=lambda *a: None)
+        self.m.set_setting("backup_cloud_prune", True)
+        self.fake.files["Tofu/a/" + self.zips[0].name] = 50
+        del self.fake.files["Tofu/a/" + self.zips[2].name]
+        self.fake.fail_upload = True
+        r = C.catch_up(self.m, log=lambda *a: None)
+        self.assertEqual(r["removed"], 0)
+        self.assertIn("Tofu/a/" + self.zips[0].name, self.fake.files)
+
     def test_a_failed_upload_waits_alerts_after_a_day_and_says_when_caught_up(self):
         self.fake.fail_upload = True
         said = []

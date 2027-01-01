@@ -296,6 +296,13 @@ class TofuApp(ServerFormMixin, SettingsDialogsMixin, ArkDialogsMixin, LegacyMods
             self._local_mode = False
             self._show_status("The Watchdog is still starting - your servers will show here when it's ready")
             return
+        if not self._take_local_mode():
+            # another Tofu window already runs the servers (the installer opens a new window while the
+            # old one is still open): starting them and a Discord bot here too would make two of each
+            self._local_mode = False
+            self._show_status("Another Tofu window is running your servers - this one shows them. Close the "
+                              "other window and open Tofu again to run them from here.")
+            return
         # Local mode: this window owns server processes.
         self._local_mode = True
         try:
@@ -311,6 +318,14 @@ class TofuApp(ServerFormMixin, SettingsDialogsMixin, ArkDialogsMixin, LegacyMods
         self._start_discord_here()
         self._show_status("Running servers from this window (Watchdog is off)"
                           if use_agent is not False else "Running servers from this window")
+
+    def _take_local_mode(self) -> bool:
+        """Only one window per Tofu folder runs servers itself. False when another one already does."""
+        try:
+            from core import single_instance
+            return single_instance.acquire(self.manager.config_path.parent, "window")
+        except Exception:
+            return True
 
     def _watchdog_starting(self) -> bool:
         try:
@@ -2096,7 +2111,15 @@ class TofuApp(ServerFormMixin, SettingsDialogsMixin, ArkDialogsMixin, LegacyMods
                   "note": lambda n, v: backup_notes.set_note(self.manager, sid, n, note=v, user="desktop"),
                   "delete": lambda n: backup_notes.delete(self.manager, sid, n, user="desktop"),
                   "reload": lambda: self.manager.list_server_backups(sid, mirror_list=mirror)}
-        choice = pick_backup(self, THEME, backups, chk, initial_dir, manage)
+        people = None
+        try:
+            from core.ark_cluster import is_ark
+            if is_ark(self.manager.get_server(sid) or {}):
+                from ui.ark_people_window import open_people_window
+                people = lambda p: open_people_window(self, THEME, self.manager, sid, p)   # noqa: E731
+        except Exception:
+            people = None
+        choice = pick_backup(self, THEME, backups, chk, initial_dir, manage, people)
         if not choice:
             return
         if not messagebox.askyesno(

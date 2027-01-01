@@ -253,6 +253,30 @@ def merged_config(raw: dict, setup: dict) -> dict:
     return out
 
 
+def home_guild(cfg_guild_id, panel_guild_id, guild_ids):
+    """The one Discord server this bot works for: the guild_id in discord_config.json, else the server
+    the control panel's channel is in, else the only server the bot is in. None when it can't tell."""
+    for g in (cfg_guild_id, panel_guild_id):
+        try:
+            if g and int(g):
+                return int(g)
+        except (TypeError, ValueError):
+            pass
+    ids = [int(g) for g in guild_ids or [] if g]
+    return ids[0] if len(ids) == 1 else None
+
+
+def guild_ok(home, guild_id) -> bool:
+    """Only the bot's own Discord server may use it. Anyone who owns (or may Manage) some other server
+    the bot is in - or adds the bot to one, when it's a public bot - must not count as a Tofu admin."""
+    if home is None:
+        return True              # can't tell yet (the panel isn't up): as before
+    try:
+        return guild_id is not None and int(guild_id) == int(home)
+    except (TypeError, ValueError):
+        return False
+
+
 def is_admin(user_id: int, role_ids: set, admin_ids: set, admin_role_ids: set, owner_id: int = 0,
              manage_guild: bool = False) -> bool:
     """Admins: listed users/roles, the Discord server's owner, and anyone allowed to

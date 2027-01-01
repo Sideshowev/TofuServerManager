@@ -232,7 +232,12 @@ def catch_up(mgr, notify: Optional[Callable[[str, str], None]] = None,
             if failed:
                 break
         if not failed and prune_on(mgr):
+            plan = _plan(mgr)
             for sid, names in gap["extra"].items():
+                # only where this PC still has the backups the rules keep, and all of them are in the
+                # cloud: an empty or lost backups folder here must never empty the cloud as well
+                if not plan.get(sid) or gap["missing"].get(sid):
+                    continue
                 for name in names:
                     try:
                         _run(mgr, ["deletefile", _join(rem, sid, name)], TEST_TIMEOUT)

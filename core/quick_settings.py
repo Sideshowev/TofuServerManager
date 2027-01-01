@@ -1409,6 +1409,9 @@ def read_value(srv, where):
         vals = ini_get(path, where[2], where[3])
         if vals and len(where) > 4 and where[4]:
             return vals[-1].strip().strip('"')
+        from core import java_props
+        if vals and java_props.applies(srv, path):
+            return java_props.unescape(vals[-1])
         return vals[-1] if vals else None
     if kind == "ini_tuple":
         vals = ini_get(path, where[2], where[3])
@@ -1418,8 +1421,9 @@ def read_value(srv, where):
         return None
     if kind == "xml_prop":
         text = "\n".join(_read_lines(path))
-        m = re.search(r'<property\s+name="%s"\s+value=(["\'])(.*?)\1' % re.escape(where[2]), text, re.S)
-        return _xml_unescape(m.group(2)) if m else None
+        from core.xml_comments import blank
+        m = re.search(r'<property\s+name="%s"\s+value=(["\'])(.*?)\1' % re.escape(where[2]), blank(text), re.S)
+        return _xml_unescape(text[m.start(2):m.end(2)]) if m else None
     if kind == "cfg":
         for line in _read_lines(path):
             m = re.match(r'^\s*%s\b\s*(?:=\s*)?"?([^";]*)"?\s*;?' % re.escape(where[2]), line, re.I)
@@ -1630,6 +1634,9 @@ def write_value(srv, where, value, typ):
     elif kind == "ini":
         quoted = len(where) > 4 and where[4] and typ in ("text", "password")
         craftopia_pw = where[1] == CRAFTOPIA_INI and where[3] == "serverPassword"
+        from core import java_props
+        if java_props.applies(srv, path):
+            value = java_props.escape(value)     # what Minecraft reads back as the value typed
         if str(value) or not craftopia_pw:     # Craftopia: no password = usePassword=0, PIN kept
             ini_set(path, where[2], where[3], '"%s"' % str(value).replace('"', "") if quoted else str(value))
         if craftopia_pw:
@@ -1683,8 +1690,10 @@ def write_value(srv, where, value, typ):
         with open(path, encoding="utf-8-sig") as fh:
             text = fh.read()
         rx = re.compile(r'(<property\s+name="%s"\s+value=)(["\']).*?\2' % re.escape(where[2]), re.S)
-        if rx.search(text):
-            text = rx.sub(lambda m: m.group(1) + _xml_quoted(value), text, count=1)
+        from core.xml_comments import blank
+        hit = rx.search(blank(text))                # never the copy inside a <!-- --> comment
+        if hit:
+            text = text[:hit.start()] + hit.group(1) + _xml_quoted(value) + text[hit.end():]
         else:
             if "</ServerSettings>" not in text:
                 raise ValueError("%s isn't in a form Tofu understands" % os.path.basename(path))
@@ -1695,15 +1704,23 @@ def write_value(srv, where, value, typ):
     elif kind == "cfg":
         lines = _read_lines(path)
         num = typ == "int"
-        srcds = os.path.basename(os.path.dirname(path)).lower() == "cfg"
-        if srcds:
-            new = '%s "%s"' % (where[2], value)
+        # Arma / DayZ want key = value; - Source games key "value". Chosen by the game, not by the folder
+        # name: DayZ kept in a folder named cfg got Source lines and wouldn't start.
+        try:
+            from core.config_forms import _cfg_eq_style
+            eq = _cfg_eq_style(srv, path)
+        except Exception:
+            eq = os.path.basename(os.path.dirname(path)).lower() != "cfg"
+        clean = str(value).replace('"', "'")           # a " inside ends the value early in both styles
+        if not eq:
+            new = '%s "%s"' % (where[2], clean)
         else:
-            new = "%s = %s;" % (where[2], value if num else '"%s"' % str(value).replace('"', ""))
+            new = "%s = %s;" % (where[2], value if num else '"%s"' % clean)
         rx = re.compile(r'^\s*%s\b' % re.escape(where[2]), re.I)
         for i, line in enumerate(lines):
             if rx.match(line) and not line.strip().startswith("//"):
-                lines[i] = new
+                tail = re.search(r'\s*//[^"]*$', line)      # a comment at the end of the line stays
+                lines[i] = new + (tail.group(0) if tail else "")
                 break
         else:
             lines.append(new)

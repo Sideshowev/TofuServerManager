@@ -64,6 +64,9 @@ Type: files; Name: "{autodesktop}\BaoBun Control Panel.lnk"
 Type: files; Name: "{app}\TofuSM.old-*.exe"
 
 [Code]
+var
+  MovedAside: String;   { the old program file, renamed out of the way before the copy }
+
 procedure DeleteOldCopies();
 var
   F: TFindRec;
@@ -80,16 +83,37 @@ end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
-  Exe, Old: String;
+  Exe: String;
 begin
   Result := '';
-  DeleteOldCopies();
+  MovedAside := '';
   Exe := ExpandConstant('{app}\{#MyAppExe}');
-  if FileExists(Exe) and not DeleteFile(Exe) then
+  if FileExists(Exe) then
   begin
-    { Tofu (or its Watchdog) is running: Windows lets a running program be renamed }
-    Old := ExpandConstant('{app}\TofuSM.old-') + GetDateTimeString('yyyymmddhhnnss', #0, #0) + '.exe';
-    if not RenameFile(Exe, Old) then
+    { Renamed, never deleted, until the new one is in: if the copy fails (antivirus holding the new
+      file, a full disk) the old one is put back, so the shortcuts and start-at-boot still work.
+      Windows lets a running program be renamed. }
+    MovedAside := ExpandConstant('{app}\TofuSM.old-') + GetDateTimeString('yyyymmddhhnnss', #0, #0) + '.exe';
+    if not RenameFile(Exe, MovedAside) then
+    begin
+      MovedAside := '';
       Result := 'Tofu is running and its program file could not be replaced. Close Tofu and try again.';
+    end;
   end;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  { only once the new program is in place: the old copies (ones still running just stay) }
+  if (CurStep = ssPostInstall) and FileExists(ExpandConstant('{app}\{#MyAppExe}')) then
+    DeleteOldCopies();
+end;
+
+procedure DeinitializeSetup();
+var
+  Exe: String;
+begin
+  Exe := ExpandConstant('{app}\{#MyAppExe}');
+  if (MovedAside <> '') and (not FileExists(Exe)) and FileExists(MovedAside) then
+    RenameFile(MovedAside, Exe);      { the install didn't finish: the old program comes back }
 end;

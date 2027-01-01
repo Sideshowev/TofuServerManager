@@ -523,8 +523,18 @@ class FleetManager:
     def get_server(self, sid):
         if Fleet.split(sid):
             st = next((s for s in self._fleet.statuses(refresh=False) if s["id"] == sid), None)
-            return None if st is None else {"id": sid, "name": st.get("name"), "remote": True,
-                                            "pcName": st.get("pcName")}
+            if st is None:
+                return None
+            # the other PC's own "Show on the Discord panel" setting: without it a server hidden from
+            # Discord over there showed on this PC's panel, and anyone could start it. Not its ARK cluster:
+            # this PC's Start ARK can't run the other PC's maps.
+            try:
+                known = dict(self._fleet.servers().get(sid) or {})
+            except Exception:
+                known = {}
+            out = {k: known[k] for k in ("discordVisible", "appId") if k in known}
+            out.update({"id": sid, "name": st.get("name"), "remote": True, "pcName": st.get("pcName")})
+            return out
         return self._mgr.get_server(sid)
 
     def _route(self, sid, action, local, *args, **params):

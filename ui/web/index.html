@@ -961,7 +961,7 @@ function akScope(name, shared, d){
 function renderArkHealth(r){
   const admin = ROLE==="admin", body = $("ak-body"); body.className = "";
   akScope(r.name, r.maps.length>1);
-  const FIX = {sync_maps:"Sync all maps", cluster_dir:"Share one cluster folder", copy_settings:"Copy settings", long_uploads:"Keep uploads 30 days", update_all:"Update all maps", fix_ports:"Move to free ports", plugins_all:"Turn it on"};
+  const FIX = {sync_maps:"Sync all maps", cluster_dir:"Share one cluster folder", copy_settings:"Copy settings", long_uploads:"Keep uploads 30 days", update_all:"Update all maps", fix_ports:"Move to free ports", plugins_all:"Turn it on", remove_copies:"Remove the copies"};
   const iss = r.issues.length ? r.issues.map((i,n)=>`<div class="ak-iss ${esc(i.level)}"><span class="dot"></span><div style="flex:1"><div class="t">${esc(i.title)}</div><div class="f">${esc(i.fix)}</div></div>${admin&&i.action&&FIX[i.action]?`<button class="small" data-fix="${esc(i.action)}">${FIX[i.action]}</button>`:""}</div>`).join("")
     : `<div class="pt-ok">✓ Every map matches - mods, cluster ID and save folders are in order.</div>`;
   const op = ROLE==="admin"||ROLE==="operator", pw = r.power, busy = pw&&pw.state==="working";
@@ -998,7 +998,9 @@ function renderArkHealth(r){
     if(!target) return;
     try{ await act("ark.separate",{server_id:CUR, target}); toast("Copying the install - this page shows the progress", 6000); }catch(e){ toast("Failed: "+e.message, 8000); }
     loadArk(); };
-  body.querySelectorAll("[data-fix]").forEach(b=>b.onclick=async()=>{ b.disabled=true;
+  body.querySelectorAll("[data-fix]").forEach(b=>b.onclick=async()=>{
+    if(b.dataset.fix==="remove_copies" && !confirm("Delete the copied game folders named here? The originals stay where they are, and ARK doesn't use the copies.")) return;
+    b.disabled=true;
     try{ const x = await act("ark.fix",{server_id:CUR, action:b.dataset.fix}); toast("Saved - "+x.note, 8000); }catch(e){ toast("Failed: "+e.message, 7000); }
     loadArk(); });
 }
@@ -1700,10 +1702,11 @@ async function loadBackups(){
     $("b-list").innerHTML = list.length ? list.map(b=>{ const here = b.location!=="copy";
       const tags = [b.reason, b.location==="copy"?"copy on the other PC":""].filter(Boolean).join(" · ");
       return `<tr><td><b title="${esc(b.name)}">${esc(bWhen(b))}</b>${b.keep?' <span class="pill" style="font-size:11px">Kept</span>':""}${tags?` <span class="note">${esc(tags)}</span>`:""}${b.note?`<div class="note">${esc(b.note)}</div>`:""}</td><td>${mb(b.size/1048576)}</td>
-      <td style="text-align:right;white-space:nowrap">${admin?`${here&&!remote?`<label class="check" style="display:inline-flex;margin-right:6px"><input type="checkbox" class="b-keep" data-n="${esc(b.name)}" ${b.keep?"checked":""}> Keep</label><button class="ghost small b-note" data-n="${esc(b.name)}" data-v="${esc(b.note||"")}">Note</button> `:""}${remote?"":`<a class="ghost btnlink" href="/api/backup_download?server_id=${encodeURIComponent(CUR)}&name=${encodeURIComponent(b.name)}">Download</a>`} <button data-p="${esc(b.path)}" class="ghost rst">Restore</button>${here&&!remote&&!b.keep?` <button class="ghost small b-del" data-n="${esc(b.name)}" title="Delete this backup">Delete</button>`:""}`:""}</td></tr>`; }).join("") : "<tr><td colspan=3 class=note>No backups yet.</td></tr>";
+      <td style="text-align:right;white-space:nowrap">${admin?`${here&&!remote?`<label class="check" style="display:inline-flex;margin-right:6px"><input type="checkbox" class="b-keep" data-n="${esc(b.name)}" ${b.keep?"checked":""}> Keep</label><button class="ghost small b-note" data-n="${esc(b.name)}" data-v="${esc(b.note||"")}">Note</button> `:""}${remote?"":`<a class="ghost btnlink" href="/api/backup_download?server_id=${encodeURIComponent(CUR)}&name=${encodeURIComponent(b.name)}">Download</a>`} <button data-p="${esc(b.path)}" class="ghost rst">Restore</button>${!remote&&isArk(S.servers[CUR])?` <button data-p="${esc(b.path)}" class="ghost small b-ppl" title="Put back one survivor or tribe from this backup">One player…</button>`:""}${here&&!remote&&!b.keep?` <button class="ghost small b-del" data-n="${esc(b.name)}" title="Delete this backup">Delete</button>`:""}`:""}</td></tr>`; }).join("") : "<tr><td colspan=3 class=note>No backups yet.</td></tr>";
     const total = list.reduce((a,b)=>a+(b.location==="copy"?0:(b.size||0)),0), kept = list.filter(b=>b.keep).length;
     if(!/^(Done|Failed|Backing)/.test($("b-note").textContent)) $("b-note").textContent = list.length ? `${list.length} backup(s), ${mb(total/1048576)} on this PC`+(kept?`, ${kept} kept`:"") : "";
     document.querySelectorAll(".rst").forEach(x=>x.onclick=()=>restore(x.dataset.p));
+    document.querySelectorAll(".b-ppl").forEach(x=>x.onclick=()=>backupPeople(x.dataset.p));
     document.querySelectorAll(".b-keep").forEach(x=>x.onchange=async()=>{ x.disabled=true;
       try{ await act("backup.note",{server_id:CUR, name:x.dataset.n, keep:x.checked}); toast(x.checked?"Kept: the clean-up won't delete it":"No longer kept"); }
       catch(e){ toast("Failed: "+e.message,6000); } loadBackups(); });
@@ -1717,6 +1720,19 @@ $("t-next-tile").onclick = openTaskOverview;
 $("b-now").onclick = async () => { $("b-note").textContent = "Backing up…"; $("b-now").disabled = true;
   try{ const r = await act("backup.create",{server_id:CUR}); $("b-note").textContent = `Done: ${r.files} files, ${mb(r.bytes/1048576)}`+(r.warning?" - "+r.warning:""); }
   catch(e){ $("b-note").textContent = "Failed: "+e.message; } $("b-now").disabled=false; loadBackups(); loadActivity(); };
+/* ARK: one player or tribe from a backup (core/ark_profiles.py) */
+async function backupPeople(path){
+  let box = $("b-people"); if(!box){ box = document.createElement("div"); box.id = "b-people"; box.style.marginTop = "12px"; $("b-list").closest("table").after(box); }
+  box.innerHTML = `<p class="note">Reading the backup…</p>`;
+  let r; try{ r = await act("ark.backup_people",{server_id:CUR, backup_path:path}); }catch(e){ box.innerHTML = `<p class="note">${esc(e.message)}</p>`; return; }
+  const rows = (list, kind) => list.length ? list.slice(0,300).map((p,n)=>`<tr><td><b>${esc(p.name||"Unknown name")}</b> <span class="note">${esc(p.id.slice(0,20))}${p.now?"":" · gone now"}</span></td><td style="text-align:right"><button class="ghost small pp-go" data-k="${kind}" data-n="${n}">Put back</button></td></tr>`).join("") : `<tr><td class="note" colspan=2>None in this backup.</td></tr>`;
+  box.innerHTML = `<div class="help"><b>Put back one survivor or tribe</b> from this backup. Everyone else and the world stay as they are now. Stop the map first.</div>
+    <h3 style="margin:10px 0 4px">Survivors</h3><table><tbody>${rows(r.players,"player")}</tbody></table>
+    <h3 style="margin:10px 0 4px">Tribes</h3><table><tbody>${rows(r.tribes,"tribe")}</tbody></table>`;
+  box.querySelectorAll(".pp-go").forEach(b=>b.onclick=async()=>{ const p = (b.dataset.k==="player"?r.players:r.tribes)[+b.dataset.n];
+    if(!confirm(`Put ${b.dataset.k} ${p.name||p.id} back the way they were in this backup? The file there now is kept in a small safety backup first.`)) return;
+    try{ const x = await act("ark.restore_person",{server_id:CUR, backup_path:path, file:p.file}); toast(x.note, 10000); loadBackups(); }catch(e){ toast("Failed: "+e.message, 8000); } });
+}
 async function restore(path){ const st=S.statuses.find(s=>s.id===CUR);
   if(st&&st.isRunning){ toast("Stop the server before restoring a backup.",5000); return; }
   if(!confirm("Restore this backup? The world goes back to exactly how it was then (world files made since are removed). The current world is saved as a safety backup first, so you can undo it.")) return;

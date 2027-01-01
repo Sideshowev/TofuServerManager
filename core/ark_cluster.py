@@ -93,10 +93,16 @@ def _norm(d: str) -> str:
     return os.path.normcase(os.path.normpath(d or ""))
 
 
+def _place(d: str) -> str:
+    """Where an install folder really is (a junction, link or subst drive to the same folder is the
+    same place, with one Game.ini); "" for none."""
+    return _real(d) if d else ""
+
+
 def own_install(members: List[dict], srv: dict) -> bool:
     """True when no other map in the cluster runs from srv's install folder."""
-    d = _norm(srv.get("directory") or "")
-    return bool(d) and not any(_norm(s.get("directory") or "") == d for s in members if s.get("id") != srv.get("id"))
+    d = _place(srv.get("directory") or "")
+    return bool(d) and not any(_place(s.get("directory") or "") == d for s in members if s.get("id") != srv.get("id"))
 
 
 def scope(mgr, server_id: str, where: str = "all") -> dict:
@@ -112,8 +118,8 @@ def scope(mgr, server_id: str, where: str = "all") -> dict:
     installs, seen = [], set()
     for s in members:
         d = s.get("directory") or ""
-        if d and _norm(d) not in seen:
-            seen.add(_norm(d))
+        if d and _place(d) not in seen:
+            seen.add(_place(d))
             installs.append(d)
     out = {"cluster": cid, "members": members, "installs": installs, "server": srv, "all_installs": installs,
            "name": ("Cluster " + cid) if cid else srv.get("name"), "where": "all",
@@ -121,7 +127,7 @@ def scope(mgr, server_id: str, where: str = "all") -> dict:
     if where == "this" and cid and len(members) > 1:
         if not out["own"]:
             others = [s.get("name") for s in members if s["id"] != srv["id"] and
-                      _norm(s.get("directory") or "") == _norm(srv.get("directory") or "")]
+                      _place(s.get("directory") or "") == _place(srv.get("directory") or "")]
             raise ValueError("%s shares its install folder with %s, so its settings are theirs too. Give it its own "
                              "install folder first (ARK World > Health)." % (srv.get("name"), ", ".join(others)))
         out.update(members=[srv], installs=[srv["directory"]], where="this",
@@ -197,17 +203,31 @@ def _set_launch_value(srv: dict, key: str, value: Optional[str]) -> bool:
     return False
 
 
-def map_mods(srv: dict) -> List[str]:
-    """The map's -mods list without its own map mod (e.g. Svartalfheim's)."""
+def _own_mods(srv: dict) -> set:
+    """The mod a map itself needs (Svartalfheim's, a mod map's own)."""
     from server_manager import ARK_REFORGE_MODS
-    raw = flag(srv.get("launchArgs") or "", "mods") or ""
     own = {str(srv.get("arkMapMod") or ""), str(ARK_REFORGE_MODS.get(srv.get("arkFriendly") or "", ""))}
     try:
         from server_manager import ARK_MAP_MODS
         own.add(str(ARK_MAP_MODS.get(srv.get("arkMap") or "", "")))
     except Exception:
         pass
+    own.discard("")
+    return own
+
+
+def map_mods(srv: dict) -> List[str]:
+    """The map's -mods list without its own map mod (e.g. Svartalfheim's)."""
+    raw = flag(srv.get("launchArgs") or "", "mods") or ""
+    own = _own_mods(srv)
     return [m for m in (x.strip() for x in raw.split(",")) if m and m not in own]
+
+
+def wanted_here(srv: dict, want: List[str]) -> List[str]:
+    """The cluster's mod list as map_mods() shows it for this map: a mod map whose own mod is in the
+    cluster's list (so its creatures can travel) already loads it first."""
+    own = _own_mods(srv)
+    return [m for m in want if m not in own]
 
 
 def cluster_mods(mgr, cid: str) -> List[str]:
@@ -290,8 +310,8 @@ def check(mgr, server_id: str) -> dict:
                 issues.append(_issue("problem", "%s isn't joined to the cluster" % row["name"],
                                      "Its launch options are missing -clusterid=%s, so players can't transfer to "
                                      "or from it." % cid, "sync_maps", [s["id"]]))
-            if want is not None and mods != want:
-                missing = [m for m in want if m not in mods]
+            if want is not None and mods != wanted_here(s, want):
+                missing = [m for m in wanted_here(s, want) if m not in mods]
                 extra = [m for m in mods if m not in want]
                 bits = []
                 if missing:
@@ -304,6 +324,15 @@ def check(mgr, server_id: str) -> dict:
                                      "Creatures and items from a mod disappear when they're downloaded on a map "
                                      "without it. Sync puts the cluster's mod list on every map%s."
                                      % (" (restart it afterwards)" if running else ""), "sync_maps", [s["id"]]))
+    if cid and want is not None and len(members) > 1:
+        for s in members:
+            only_here = sorted(m for m in _own_mods(s) if m not in want)
+            if only_here and s.get("arkMapMod"):        # a map from a mod, added by hand or from CurseForge
+                issues.append(_issue("tip", "%s's own mod (%s) isn't loaded on the other maps"
+                                     % (names[s["id"]], ", ".join(only_here)),
+                                     "Creatures and items that come from that map's mod can't be taken to the other "
+                                     "maps - they disappear on download there. To let them travel, add %s to the "
+                                     "cluster's mod list (Mods tab) and Sync." % ", ".join(only_here), None, [s["id"]]))
     # ports another server (or another map) also uses
     try:
         from core import port_plan
@@ -437,6 +466,29 @@ def check(mgr, server_id: str) -> dict:
                         "games that came along." % _names(loose))
         bits.append("ARK doesn't use any of them. From 1.1.5 on, Tofu leaves them out when it copies the install "
                     "for a map.")
+        copies = copied_games(mgr, inst, installs) if len(installs) > 1 else []
+        if copies:
+            names_c = ", ".join(c["name"] for c in copies[:8]) + (" and %d more" % (len(copies) - 8)
+                                                                  if len(copies) > 8 else "")
+            issues.append(_issue("warning", "Copies of other games are taking space in %s" % inst,
+                                 "%s %s copied here when this map got its own install folder (Tofu 1.1.4 and older "
+                                 "did that). The originals are still in the other install, where your servers run "
+                                 "from. ARK doesn't use the copies, so removing them frees the space and changes "
+                                 "nothing else." % (names_c, "was" if len(copies) == 1 else "were"),
+                                 "remove_copies", here))
+            copied = {c["name"] for c in copies}
+            extra = [r for r in extra if r["name"] not in copied]
+            if not extra:
+                continue
+            used = [r for r in extra if r["servers"]]
+            loose = [r for r in extra if not r["servers"]]
+            bits = []
+            if used:
+                bits.append("Other servers run from folders inside it: %s." % _names(used))
+            if loose:
+                bits.append("These folders hold another game's files, and no server in Tofu runs from them: %s." %
+                            _names(loose))
+            bits.append("ARK doesn't use any of them.")
         issues.append(_issue("warning", "%s also holds things that aren't ARK's" % inst, " ".join(bits), None, here))
     order = {"problem": 0, "warning": 1, "tip": 2}
     issues.sort(key=lambda i: order.get(i["level"], 3))
@@ -741,6 +793,8 @@ def fix(mgr, server_id: str, action: str, user: str = "system") -> dict:
         threading.Thread(target=run, daemon=True, name="cluster-update").start()
         return {"note": "Updating every map of the cluster: running maps get a warning, stop, update and start "
                         "again. This can take a while."}
+    if action == "remove_copies":
+        return remove_copied_games(mgr, server_id, user=user)
     if action == "long_uploads":
         save_rules(mgr, server_id, {"TributeDinoExpirationSeconds": MONTH, "TributeItemExpirationSeconds": MONTH,
                                     "TributeCharacterExpirationSeconds": MONTH}, user=user)
@@ -814,7 +868,7 @@ def preflight(mgr, srv: dict) -> List[str]:
         return []
     want = cluster_mods(mgr, cid)
     args = srv.get("launchArgs") or ""
-    if map_mods(srv) == want and (flag(args, "clusterid") or "") == cid:
+    if map_mods(srv) == wanted_here(srv, want) and (flag(args, "clusterid") or "") == cid:
         return []
     mgr.apply_cluster_settings(cid, dict(st))
     fresh = mgr.get_server(srv["id"]) or srv
@@ -1054,6 +1108,52 @@ def _name_loot(r: dict, mods: Optional[Dict[str, str]] = None) -> dict:
     return r
 
 
+def _merge_rows(base: List[dict], new: List[dict], cur: List[dict], key, sig) -> List[dict]:
+    """An install's own table after a save for every map: the rows the page changed (against
+    ``base``, the first install's table the page showed) replace or join this install's rows, and
+    rows the page didn't touch stay as this install has them. A map with its own install keeps its
+    own drops, stacks and costs."""
+    def index(rows):
+        out = {}
+        for r in rows or []:
+            k = key(r)
+            if k and k not in out:
+                out[k] = r
+        return out
+    b, n = index(base), index(new)
+    changed = {k for k in set(b) | set(n) if (k in b) != (k in n) or (k in n and sig(n[k]) != sig(b[k]))}
+    out = [r for r in cur if key(r) not in changed]
+    out += [n[k] for k in n if k in changed]
+    return out
+
+
+def _sig(fn):
+    def go(r):
+        try:
+            return fn(r)
+        except Exception:
+            return repr(sorted((k, repr(v)) for k, v in (r or {}).items() if k not in ("name", "crate_name")))
+    return go
+
+
+def _same_everywhere(installs: List[str], read) -> List[str]:
+    """Install folders whose current value differs from the first one (the one the page showed)."""
+    if len(installs) <= 1:
+        return []
+    first = read(installs[0])
+    return [d for d in installs[1:] if read(d) != first]
+
+
+def _own_note(mgr, sc, own: List[str], what: str) -> str:
+    if not own:
+        return ""
+    names = [s.get("name") for s in sc["members"] if any(_norm(s.get("directory") or "") == _norm(d) for d in own)]
+    return (" %s %s %s of %s own, so %s left as %s - change %s with \"This map only\"." % (
+        ", ".join(n for n in names if n), "has" if len(names) == 1 else "have", what,
+        "its" if len(names) == 1 else "their", "it was" if len(names) == 1 else "they were",
+        "it was" if len(names) == 1 else "they were", "it" if len(names) == 1 else "them"))
+
+
 def read_loot(mgr, server_id: str, where: str = "all") -> dict:
     sc = scope(mgr, server_id, where)
     loot = ark_ini.read_loot(ark_ini.game_ini(sc["installs"][0])) if sc["installs"] else []
@@ -1066,8 +1166,14 @@ def save_loot(mgr, server_id: str, loot: List[dict], user: str = "system", where
     _flush_waiting(mgr, sc)
     for r in loot:          # validate before touching any file
         ark_ini.loot_to_struct(r)
-    for d in sc["installs"]:
-        ark_ini.save(ark_ini.game_ini(d), loot=loot)
+    installs = sc["installs"]
+    key = lambda r: (str(r.get("crate") or "") or ("raw:" + str(r.get("raw") or ""))).lower()   # noqa: E731
+    base = ark_ini.read_loot(ark_ini.game_ini(installs[0])) if len(installs) > 1 else []
+    for n, d in enumerate(installs):
+        path = ark_ini.game_ini(d)
+        rows = loot if n == 0 else _merge_rows(base, loot, ark_ini.read_loot(path), key,
+                                               _sig(ark_ini.loot_to_struct))
+        ark_ini.save(path, loot=rows)
     mgr._audit("ark_loot", server_id, user=user, crates=len(loot))
     return {"saved": len(loot), "note": _restart_note(mgr, sc)}
 
@@ -1104,8 +1210,14 @@ def save_stacks(mgr, server_id: str, rows: List[dict], user: str = "system", whe
     sc = scope(mgr, server_id, where)
     _flush_waiting(mgr, sc)
     ark_ini.stack_lines(rows)        # validate before touching any file
-    for d in sc["installs"]:
-        ark_ini.save(ark_ini.game_ini(d), stacks=rows)
+    installs = sc["installs"]
+    key = lambda r: str(r.get("cls") or "").lower()       # noqa: E731
+    base = ark_ini.read_stacks(ark_ini.game_ini(installs[0])) if len(installs) > 1 else []
+    for n, d in enumerate(installs):
+        path = ark_ini.game_ini(d)
+        mine = rows if n == 0 else _merge_rows(base, rows, ark_ini.read_stacks(path), key,
+                                               _sig(lambda r: ark_ini.stack_lines([r])))
+        ark_ini.save(path, stacks=mine)
     mgr._audit("ark_stacks", server_id, user=user, items=len(rows))
     return {"saved": len(rows), "note": _restart_note(mgr, sc)}
 
@@ -1125,10 +1237,13 @@ def save_engrams(mgr, server_id: str, model: dict, user: str = "system", where: 
     model = {k: model[k] for k in ("rows", "only_listed", "unlock_all", "points_per_level") if k in (model or {})}
     ark_engrams.lines(model)          # validate before touching any file
     n = 0
+    own = _same_everywhere(sc["installs"], lambda d: ark_engrams.read(ark_ini.game_ini(d)))
     for d in sc["installs"]:
+        if d in own:
+            continue            # this map's install has engram rules of its own: left as they are
         n = ark_engrams.save(ark_ini.game_ini(d), model)
     mgr._audit("ark_engrams", server_id, user=user, engrams=n, where=sc["where"])
-    note = _restart_note(mgr, sc)
+    note = _restart_note(mgr, sc) + _own_note(mgr, sc, own, "engram rules")
     if model.get("only_listed"):
         note += " Only the engrams in your list can be learned now."
     return {"saved": n, "note": note}
@@ -1147,12 +1262,15 @@ def save_levels(mgr, server_id: str, model: dict, user: str = "system", where: s
     _flush_waiting(mgr, sc)
     model = {k: (model or {}).get(k) for k in ("player", "dino", "max_xp_player", "max_xp_dino")}
     ark_levels.lines(model)          # validate before touching any file
+    own = _same_everywhere(sc["installs"], lambda d: ark_levels.read(ark_ini.game_ini(d)))
     for d in sc["installs"]:
+        if d in own:
+            continue            # this map's install has levels of its own: left as they are
         ark_levels.save(ark_ini.game_ini(d), model)
     n = len(model["player"] or [])
     mgr._audit("ark_levels", server_id, user=user, player_levels=n + 1 if n else 0,
                dino_levels=len(model["dino"] or []), where=sc["where"])
-    note = _restart_note(mgr, sc)
+    note = _restart_note(mgr, sc) + _own_note(mgr, sc, own, "levels")
     if n:
         note += " Players can reach level %d (plus any ascension levels)." % (n + 1)
     return {"saved": n, "note": note}
@@ -1175,8 +1293,15 @@ def save_crafting(mgr, server_id: str, rows: List[dict], user: str = "system", w
     _flush_waiting(mgr, sc)
     ark_engrams.crafting_lines(rows, ark_catalog.item_name)      # validate before touching any file
     n = 0
-    for d in sc["installs"]:
-        n = ark_engrams.save_crafting(ark_ini.game_ini(d), rows, ark_catalog.item_name)
+    installs = sc["installs"]
+    key = lambda r: (str(r.get("cls") or "") or ("raw:" + str(r.get("raw") or ""))).lower()   # noqa: E731
+    base = ark_engrams.read_crafting(ark_ini.game_ini(installs[0])) if len(installs) > 1 else []
+    for i, d in enumerate(installs):
+        path = ark_ini.game_ini(d)
+        mine = rows if i == 0 else _merge_rows(base, rows, ark_engrams.read_crafting(path), key,
+                                               _sig(lambda r: ark_engrams.crafting_lines([r])))
+        c = ark_engrams.save_crafting(path, mine, ark_catalog.item_name)
+        n = c if i == 0 else n
     mgr._audit("ark_crafting", server_id, user=user, items=n, where=sc["where"])
     return {"saved": n, "note": _restart_note(mgr, sc)}
 
@@ -1276,6 +1401,144 @@ def not_arks(mgr, install: str) -> List[dict]:
         if used or game:
             out.append({"name": name, "servers": sorted(used)})
     return out
+
+
+def _maps_in(mgr, inst: str) -> int:
+    d = _norm(inst)
+    return sum(1 for s in mgr.load_servers() if is_ark(s) and _norm(s.get("directory") or "") == d)
+
+
+def _is_source(mgr, inst: str) -> bool:
+    """An install other copies were made from: two or more maps still run from it, or other servers
+    run from folders inside it (the other games are really there)."""
+    return _maps_in(mgr, inst) >= 2 or any(r["servers"] for r in not_arks(mgr, inst))
+
+
+def copied_games(mgr, inst: str, installs: List[str]) -> List[dict]:
+    """Folders in one ARK install that are copies of another game's folder: Tofu 1.1.4 and older
+    copied the whole install when it gave a map its own, other games included. Only a map's own
+    install (one map runs from it, no other server inside) can hold such copies, and a folder counts
+    only when no Tofu server runs from it, it isn't a link, and a folder of the same name is still in
+    the install it was copied from (where two or more maps, or other servers, still run), so
+    removing it loses nothing. [{"name", "path", "original"}]."""
+    if _maps_in(mgr, inst) != 1 or _is_source(mgr, inst) or _aliased(inst):
+        return []
+    sources = [o for o in installs if _norm(o) != _norm(inst) and not _same_place(o, inst)
+               and _is_source(mgr, o)]
+    if not sources:
+        return []
+    out = []
+    for r in not_arks(mgr, inst):
+        if r["servers"]:
+            continue
+        path = os.path.join(inst, r["name"])
+        if os.path.islink(path) or _is_junction(path):
+            continue
+        for other in sources:
+            orig = os.path.join(other, r["name"])
+            if os.path.isdir(orig) and _norm(orig) != _norm(path) and not _same_place(orig, path) \
+                    and _looks_copied(path, orig):
+                out.append({"name": r["name"], "path": path, "original": orig})
+                break
+    return out
+
+
+def _real(path: str) -> str:
+    try:
+        return os.path.normcase(os.path.realpath(path))
+    except OSError:
+        return _norm(path)
+
+
+def _aliased(path: str) -> bool:
+    """A folder reached through a link, junction, subst drive or share name: the real place differs
+    from the written one, so it may be another install seen twice."""
+    return _real(path) != os.path.normcase(os.path.abspath(path))
+
+
+def _same_place(a: str, b: str) -> bool:
+    try:
+        if os.path.samefile(a, b):
+            return True
+    except OSError:
+        pass
+    return _real(a) == _real(b)
+
+
+def _looks_copied(copy: str, orig: str, limit: int = 50000) -> bool:
+    """Every file in the copy is also in the original, with the same size: what a copy made by Tofu
+    looks like. A folder with files of its own (or too many to check) is never counted."""
+    seen = 0
+    for root, _dirs, files in os.walk(copy):
+        for f in files:
+            seen += 1
+            if seen > limit:
+                return False
+            p = os.path.join(root, f)
+            twin = os.path.join(orig, os.path.relpath(p, copy))
+            try:
+                if os.path.getsize(p) != os.path.getsize(twin):
+                    return False
+            except OSError:
+                return False
+    return seen > 0
+
+
+def _is_junction(path: str) -> bool:
+    try:
+        return bool(getattr(os.path, "isjunction", lambda p: False)(path))
+    except OSError:
+        return True
+
+
+def _folder_bytes(path: str) -> int:
+    total = 0
+    for root, _dirs, files in os.walk(path):
+        for f in files:
+            try:
+                total += os.path.getsize(os.path.join(root, f))
+            except OSError:
+                pass
+    return total
+
+
+def remove_copied_games(mgr, server_id: str, user: str = "system") -> dict:
+    """Delete the copies copied_games() finds in every install of the cluster. Maps that run from
+    an install with copies must be stopped first."""
+    sc = scope(mgr, server_id)
+    installs = sc["installs"]
+    found = {inst: copied_games(mgr, inst, installs) for inst in installs}
+    found = {k: v for k, v in found.items() if v}
+    if not found:
+        return {"note": "There are no copied game folders to remove.", "removed": [], "freed": 0}
+    running = [s.get("name") for s in sc["members"] if mgr.is_running(s["id"])
+               and any(_norm(s.get("directory") or "") == _norm(k) for k in found)]
+    if running:
+        raise RuntimeError("Stop %s first - Tofu only removes the copies while no map runs from that folder."
+                           % ", ".join(running))
+    removed, freed, failed = [], 0, []
+
+    def unlock(fn, p, _exc):
+        try:
+            os.chmod(p, 0o666)
+            fn(p)
+        except OSError:
+            pass
+    for inst, rows in found.items():
+        for r in rows:
+            size = _folder_bytes(r["path"])
+            shutil.rmtree(r["path"], onerror=unlock)
+            if os.path.exists(r["path"]):
+                failed.append(r["name"])
+            else:
+                removed.append(r["path"])
+                freed += size
+    mgr._audit("ark_remove_copies", server_id, user=user, removed=len(removed), freed_gb=round(freed / 1024 ** 3, 1))
+    note = "Removed %d copied folder%s (%.1f GB freed). The originals weren't touched." % (
+        len(removed), "" if len(removed) == 1 else "s", freed / 1024 ** 3)
+    if failed:
+        note += " Couldn't fully remove %s - a file in it is probably open. Close it and try again." % ", ".join(failed)
+    return {"note": note, "removed": removed, "freed": freed, "failed": failed}
 
 
 def _names(rows: List[dict], limit: int = 8) -> str:

@@ -62,7 +62,12 @@ def curseforge_names(mgr, ids: List[str]) -> Optional[Dict[str, str]]:
                          headers={"x-api-key": key}, timeout=20)
     except Exception:
         return None
-    return {str(d.get("id")): d.get("name") or str(d.get("id")) for d in (data or {}).get("data") or []}
+    # CurseForge answers for every game: a mistyped ID that is some Minecraft mod isn't an ARK mod
+    return {str(d.get("id")): d.get("name") or str(d.get("id")) for d in (data or {}).get("data") or []
+            if str(d.get("gameId") or ASA_GAME_ID) == str(ASA_GAME_ID)}
+
+
+ASA_GAME_ID = 83374          # ARK: Survival Ascended on CurseForge
 
 
 def _mods(text) -> List[str]:
@@ -114,7 +119,7 @@ def plan(mgr, directory: str, cluster_id: str, maps: List[str], custom_maps: Opt
     # which maps
     by_name = {m["name"]: m for m in available_maps()}
     rows = []
-    taken_names = {s.get("name") for s in mgr.load_servers()}
+    servers_here = mgr.load_servers()
     for n, friendly in enumerate(maps or []):
         m = by_name.get(friendly)
         if not m:
@@ -145,17 +150,19 @@ def plan(mgr, directory: str, cluster_id: str, maps: List[str], custom_maps: Opt
     out_maps = []
     saves = {}
     for s in mgr.load_servers():
-        if s.get("clusterId") == cid and s.get("arkMap"):
+        if s.get("arkMap"):                 # any cluster: two clusters in one install would share a save
             from core.ark_cluster import flag
             saves[(os.path.normcase(s.get("directory") or ""), (flag(s.get("launchArgs") or "", "AltSaveDirectoryName")
                                                                  or "").lower())] = s.get("name")
     for r in rows:
-        label = "ARK - " + r["name"]
+        label = sm.ark_server_label(servers_here, cid, r["name"])
+        taken_label = label is None
+        label = label or ("ARK - " + r["name"])
         row = {"name": r["name"], "server": label, "map_id": r["map_id"], "custom": bool(r.get("custom")),
                "session": sm.ark_session_token(sessions.get(r["name"]) or r["name"]),
                "save_dir": sm.ark_save_dir(r["name"]),
                "mods": ([r["map_mod"]] if r["map_mod"] else []) + mods, "map_mod": r["map_mod"]}
-        if label in taken_names:
+        if taken_label:
             row["skip"] = "Already set up"
             out_maps.append(row)
             continue

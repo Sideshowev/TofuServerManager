@@ -796,6 +796,11 @@ class TofuSMAgent:
                 stats.record(statuses)
             except Exception as e:
                 agent_log(f"[WARN] player stats: {e}")
+            try:        # ARK ids -> names, so a player's file can be found in a backup by name
+                from core import ark_profiles
+                ark_profiles.remember(self.mgr, statuses)
+            except Exception as e:
+                agent_log(f"[WARN] ARK player names: {e}")
             try:
                 for event, sid, info in self.player_watch.step(statuses):
                     self.mgr._emit(event, sid, **info)

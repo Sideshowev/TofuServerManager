@@ -987,5 +987,62 @@ class TemplatesWindowFakeUiTests(unittest.TestCase):
         self.assertEqual([t["name"] for t in settings_templates.listing(mgr)], ["Big"])
 
 
+class ArkPeopleFakeUiTests(unittest.TestCase):
+    """Restore a backup > One player...: put one ARK survivor back from a backup."""
+
+    def setUp(self):
+        import test_engine as T
+        tk = types.ModuleType("tkinter")
+        tk.messagebox = types.ModuleType("tkinter.messagebox")
+        tk.messagebox.askyesno = lambda *a, **k: True
+        tk.messagebox.showerror = lambda *a, **k: None
+        self.mods = mock.patch.dict(sys.modules, {"customtkinter": _fake_ctk(), "tkinter": tk,
+                                                  "tkinter.messagebox": tk.messagebox})
+        self.mods.start()
+        for n in ("ui.restore_dialog", "ui.ark_people_window"):
+            sys.modules.pop(n, None)
+        self.dlg = importlib.import_module("ui.restore_dialog")
+        self.ppl = importlib.import_module("ui.ark_people_window")
+        _Widget.made = []
+        tmp = T.make_env([])
+        inst = tmp / "ASA"
+        (inst / "ShooterGame" / "Saved" / "Config" / "WindowsServer").mkdir(parents=True)
+        self.mgr = T.engine(tmp).manager
+        self.sid = self.mgr.setup_ark_cluster(str(inst), "C", ["The Island"], settings={"adminPassword": "a"})[0]["id"]
+        sav = inst / "ShooterGame" / "Saved" / "SavedArks" / "TheIsland" / "TheIsland_WP"
+        sav.mkdir(parents=True)
+        self.prof = sav / "0002aaaa.arkprofile"
+        self.prof.write_bytes(b"level 90")
+        self.zip = self.mgr.backup_server_world(self.sid)["zip_path"]
+
+    def tearDown(self):
+        self.mods.stop()
+        for n in ("ui.restore_dialog", "ui.ark_people_window"):
+            sys.modules.pop(n, None)
+
+    def _all(self, kind):
+        return [w for w in _Widget.made if type(w).__name__ == kind and not w.dead]
+
+    def test_one_player_from_the_restore_window(self):
+        from core import ark_profiles
+        ark_profiles.remember(self.mgr, [{"players": [{"name": "Kit", "id": "0002aaaa"}]}])
+        self.prof.write_bytes(b"level 1")
+        mgr, sid, opened = self.mgr, self.sid, []
+
+        class App(_Widget):
+            def center_window(self, *a, **k):
+                pass
+
+        def people(path):
+            opened.append(self.ppl.open_people_window(App(), defaultdict(lambda: "#000"), mgr, sid, path))
+        self.dlg.pick_backup(App(), defaultdict(lambda: "#000"), mgr.list_server_backups(sid), None, "", None, people)
+        [b for b in self._all("CTkButton") if b.k.get("text") == "One player..."][0].k["command"]()
+        self.assertTrue(opened and opened[0] is not None)
+        self.assertTrue(any("Kit" in str(w.k.get("text")) for w in self._all("CTkLabel")))
+        [b for b in self._all("CTkButton") if b.k.get("text") == "Put back"][0].k["command"]()
+        self.assertEqual(self.prof.read_bytes(), b"level 90")
+        self.assertTrue(any("Put player Kit back" in str(w.k.get("text")) for w in self._all("CTkLabel")))
+
+
 if __name__ == "__main__":
     unittest.main()

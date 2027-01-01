@@ -8,6 +8,7 @@ import os
 import time
 import unittest
 import zipfile
+from unittest import mock
 import tempfile
 from pathlib import Path
 
@@ -143,13 +144,74 @@ class UpdateFromZipTests(unittest.TestCase):
         self.assertIn("can't be opened as a zip", str(cm.exception))
 
     def test_an_older_zip_is_refused_unless_forced(self):
-        _zip(self.downloads / "TofuServerManager-latest.zip", "1.1.4")
+        old = _zip(self.downloads / "TofuServerManager-latest.zip", "1.1.4")
         with self.assertRaises(up.Stop) as cm:
-            self.go()
+            self.go(zip_path=old)
         self.assertIn("older than the 1.1.5 in this folder", str(cm.exception))
         self.assertEqual((self.folder / "app.py").read_text(), "old app")
         self.assertEqual(self.runner.calls, [])
         self.assertEqual(self.go(force=True)["version"], "1.1.4")
+
+    def test_an_older_zip_found_by_itself_is_left_and_this_folder_built(self):
+        # he unzipped 1.1.5 by hand and the old 1.1.4 download is still in Downloads
+        _zip(self.downloads / "TofuServerManager-1.1.4.zip", "1.1.4")
+        res = self.go()
+        self.assertEqual(res["version"], "1.1.5")
+        self.assertIsNone(res["zip"])
+        self.assertEqual((self.folder / "app.py").read_text(), "old app")
+        self.assertTrue(any("older than this folder's Tofu 1.1.5" in s for s in self.said))
+
+    def test_a_locked_file_changes_nothing_or_finishes_on_the_next_run(self):
+        z = _zip(self.downloads / "TofuServerManager-latest.zip", "1.1.6")
+        real = up._replace
+        calls = []
+
+        def locked(tmp, dest, tries=8, wait=0.5):
+            calls.append(dest)
+            if dest.name == "tofusm_agent.py":
+                raise PermissionError(13, "in use")
+            return real(tmp, dest, tries=1, wait=0)
+        with mock.patch.object(up, "_replace", locked):
+            with self.assertRaises(up.Stop) as cm:
+                self.go()
+        self.assertIn("run update.bat again with the same zip", str(cm.exception))
+        self.assertEqual(up.folder_version(self.folder), "1.1.5")        # version.py goes last
+        self.assertTrue((self.folder / up.UNFINISHED).is_file())
+        self.assertEqual(calls[-1].name, "tofusm_agent.py")
+        os.remove(z)
+        with self.assertRaises(up.Stop) as cm:                          # no zip: won't build a mix
+            self.go()
+        self.assertIn("didn't finish", str(cm.exception))
+        _zip(self.downloads / "TofuServerManager-latest.zip", "1.1.6")
+        self.assertEqual(self.go()["version"], "1.1.6")
+        self.assertFalse((self.folder / up.UNFINISHED).exists())
+        self.assertFalse(list(self.folder.rglob("*.tofu-new")))
+
+    def test_the_old_baobun_program_still_running_is_said(self):
+        _zip(self.downloads / "TofuServerManager-latest.zip", "1.1.6")
+        res = self.go(old_running=lambda: True)
+        self.assertTrue(res["old_program"])
+        text = "\n".join(self.said)
+        self.assertIn("BaoBunCP.exe) is still running", text)
+        self.assertNotIn("moves to the new version by itself", text)
+        self.assertNotIn("old_program", self.go(old_running=lambda: False))
+
+    def test_a_program_the_antivirus_took_away_is_not_called_installed(self):
+        _zip(self.downloads / "TofuServerManager-latest.zip", "1.1.6")
+        with self.assertRaises(up.Stop) as cm:
+            self.go(exe_missing=lambda: True)
+        self.assertIn("TofuSM.exe isn't in Tofu's program folder", str(cm.exception))
+        self.assertFalse(any(s.startswith("Done") for s in self.said))
+
+    def test_schedules_and_web_sign_ins_are_never_written(self):
+        (self.folder / "agent_state.json").write_text("mine")
+        (self.folder / "web_users.json").write_text("mine")
+        _zip(self.downloads / "TofuServerManager-latest.zip", "1.1.6",
+             extra={"agent_state.json": "theirs", "web_users.json": "theirs", "servers.json.bak": "theirs"})
+        self.go()
+        self.assertEqual((self.folder / "agent_state.json").read_text(), "mine")
+        self.assertEqual((self.folder / "web_users.json").read_text(), "mine")
+        self.assertFalse((self.folder / "servers.json.bak").exists())
 
     def test_the_same_version_is_copied_and_built_again(self):
         _zip(self.downloads / "TofuServerManager-latest.zip", "1.1.5")
@@ -190,6 +252,23 @@ class UpdateFromZipTests(unittest.TestCase):
         self.assertEqual(self.go(zip_path=mine)["version"], "1.1.6")
         with self.assertRaises(up.Stop):
             self.go(zip_path=self.tmp / "nope.zip")
+
+    def test_the_highest_version_wins_over_a_newer_file_and_broken_downloads_are_passed_over(self):
+        folder = self.folder
+        (folder / "core" / "version.py").write_text('VERSION = "1.1.9"\n')
+        now = time.time()
+        _zip(self.downloads / "TofuServerManager-1.2.0.zip", "1.2.0", when=now - 3600)
+        _zip(self.downloads / "TofuServerManager-1.1.8.zip", "1.1.8", when=now - 60)      # downloaded again later
+        (self.downloads / "TofuServerManager-latest.zip").write_bytes(b"PK\x03\x04 cut off")   # newest, broken
+        self.assertEqual(up.find_zip(folder, self.downloads).name, "TofuServerManager-1.2.0.zip")
+        r = up.update(folder, downloads=self.downloads, run=Runner(), say=lambda *a: None)
+        self.assertEqual(r["version"], "1.2.0")
+
+    def test_only_a_broken_zip_is_named_in_plain_words(self):
+        folder = self.folder
+        (self.downloads / "TofuServerManager-latest.zip").write_bytes(b"not a zip")
+        with self.assertRaisesRegex(up.Stop, "can't be opened as a zip"):
+            up.update(folder, downloads=self.downloads, run=Runner(), say=lambda *a: None)
 
     def test_it_must_sit_in_the_tofu_folder(self):
         with self.assertRaises(up.Stop) as cm:

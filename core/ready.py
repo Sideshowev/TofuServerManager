@@ -42,6 +42,22 @@ READY_RX = re.compile(
     re.MULTILINE)
 
 
+# Games whose "up" line above Tofu can read from its first run (7 Days to Die from its own log). For
+# these a long run that never got that far isn't taken as a good run, even before Tofu has seen
+# one ready: a new 7 Days to Die server that loads its world for six minutes and closes would
+# otherwise be restarted for ever.
+EXPECTS_LINE = {"294420", "2430930", "896660", "258550", "380870", "2394010", "2278520", "minecraft",
+                "7dtd", "ark", "valheim", "rust", "zomboid", "palworld", "enshrouded"}
+
+
+def expects_ready(srv: dict) -> bool:
+    try:
+        from core.launch_catalog import game_of
+        return game_of(srv or {}) in EXPECTS_LINE
+    except Exception:
+        return False
+
+
 def is_ready(rec: dict, started: Optional[float]) -> bool:
     return bool(started) and float(rec.get("ready_at") or 0) >= float(started) - 1
 

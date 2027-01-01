@@ -1,0 +1,4 @@
+# Windows runs these: cmd.exe misreads labels and goto in files with bare LF line endings
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.iss text eol=crlf
