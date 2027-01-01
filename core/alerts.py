@@ -45,6 +45,10 @@ EVENT_LABELS = {
 COOLDOWN = {"crash": 600, "gave_up": 60, "start_failed": 300, "frozen": 3600, "update_failed": 1800, "backup_failed": 3600,
             "ram": 3600, "disk": 6 * 3600, "test": 0}
 RETRY_AFTER_FAILURE = 60      # seconds before an alert that reached nobody may be sent again
+# an alert that reached nobody (no internet yet after a power cut) is kept and tried again after these waits
+RETRY_STEPS = (60, 120, 300, 600)
+KEEP_TRYING = 6 * 3600
+MAX_WAITING = 20
 COLORS = {"error": 0xEF4444, "warn": 0xF59E0B, "info": 0xE6C87E}
 WEBHOOK_PREFIXES = ("https://discord.com/api/webhooks/", "https://discordapp.com/api/webhooks/",
                     "https://ptb.discord.com/api/webhooks/", "https://canary.discord.com/api/webhooks/")
@@ -62,6 +66,8 @@ class AlertCenter:
         self.bot_sender = bot_sender      # returns True if the bot posted it
         self._last: Dict[tuple, float] = {}
         self._lock = threading.Lock()
+        self._waiting = {}                # (kind, server id) -> an alert nobody got yet
+        self._retry_thread = None
         self.sent = []                    # recent alerts (for tests and the UI)
 
     # -- settings -------------------------------------------------------------
@@ -111,8 +117,64 @@ class AlertCenter:
                 with self._lock:
                     if self._last.get(key) == now:
                         self._last[key] = now - COOLDOWN.get(kind, 600) + RETRY_AFTER_FAILURE
+                if kind != "test":
+                    self._keep(key, title, text, color, now)
+            elif ok:
+                with self._lock:        # a newer one got through: the older one isn't news any more
+                    self._waiting.pop(key, None)
         threading.Thread(target=go, daemon=True, name="alert").start()
         return True
+
+    def _keep(self, key, title, text, color, at):
+        """Store an alert to retry later, replacing older alerts of the same key."""
+        with self._lock:
+            self._waiting.pop(key, None)
+            self._waiting[key] = {"title": title, "text": text, "color": color, "at": at}
+            while len(self._waiting) > MAX_WAITING:
+                self._waiting.pop(next(iter(self._waiting)))
+            if self._retry_thread is None:
+                self._retry_thread = threading.Thread(target=self._retry_loop, daemon=True, name="alert-retry")
+                self._retry_thread.start()
+
+    def _send_waiting(self, now=None) -> int:
+        """Attempt to deliver each waiting alert once; return how many are still waiting."""
+        if now is None:
+            now = time.time()
+        with self._lock:
+            items = list(self._waiting.items())
+        for key, a in items:
+            if now - a["at"] > KEEP_TRYING:
+                self.log("[WARN] alert never delivered: %s" % a["title"])
+                with self._lock:
+                    if self._waiting.get(key) is a:
+                        self._waiting.pop(key, None)
+                continue
+            late = "(This happened at %s. Tofu couldn't send it until now.)" % time.strftime(
+                "%H:%M", time.localtime(a["at"]))
+            text = a["text"] + "\n" + late if a["text"] else late
+            try:
+                ok = self._deliver(a["title"], text, a["color"], server_id=key[1], kind=key[0])
+            except Exception as e:      # noqa: BLE001 - an alert must never take the agent down
+                ok = False
+                self.log("[WARN] alert failed: %s" % e)
+            if ok:
+                with self._lock:
+                    if self._waiting.get(key) is a:     # a newer one may have taken its place meanwhile
+                        self._waiting.pop(key, None)
+        with self._lock:
+            return len(self._waiting)
+
+    def _retry_loop(self):
+        """Background loop that retries waiting alerts with increasing delays."""
+        step = 0
+        while True:
+            time.sleep(RETRY_STEPS[min(step, len(RETRY_STEPS) - 1)])
+            step += 1
+            self._send_waiting()
+            with self._lock:
+                if not self._waiting:
+                    self._retry_thread = None
+                    return
 
     def _deliver(self, title: str, text: str, color: int, server_id=None, kind=None, push=True) -> bool:
         ok = False
