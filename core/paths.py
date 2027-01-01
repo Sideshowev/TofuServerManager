@@ -126,6 +126,16 @@ def atomic_write_json(path, data, keep_backup: bool = False) -> None:
             pass      # the real file is saved; a missing backup only matters later
 
 
+def sqlite_read_only(path) -> str:
+    """The address that makes SQLite open a database without changing it. Special characters in
+    folder names (#, % and ?) are escaped: cut off at a #, SQLite made a new empty database
+    instead. Network folders need two extra slashes, which Path.as_uri() leaves out."""
+    # Do not use resolve(): it turns a mapped drive letter into a network path.
+    from urllib.parse import quote
+    p = os.path.abspath(str(path)).replace(os.sep, "/")
+    return "file://" + ("" if p.startswith("/") else "/") + quote(p, safe="/:") + "?mode=ro"
+
+
 def backup_path(path) -> Path:
     path = Path(path)
     return path.with_name(path.name + ".bak")

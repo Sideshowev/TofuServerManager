@@ -28,6 +28,9 @@ import time
 import zipfile
 from typing import Callable, Dict, List, Optional
 
+from core.paths import sqlite_read_only
+from core.restore_plan import DAMAGED
+
 SQLITE_EXT = (".vcdbs", ".db", ".sqlite", ".sqlite3")
 SHRINK_RATIO = 0.5
 MAX_DB_CHECK_BYTES = 8 * 1024 ** 3
@@ -89,12 +92,14 @@ def verify_zip(path: str, deep: bool = True, scratch: Optional[str] = None) -> d
         problems.append("it isn't a readable zip file")
     except OSError as e:
         problems.append("couldn't read it (%s)" % e)
+    except DAMAGED as e:
+        problems.append("its contents are damaged and can't be unpacked (%s)" % e)
     return {"ok": not problems, "files": files, "bytes": total, "problems": problems}
 
 
 def _sqlite_ok(path: str):
     try:
-        con = sqlite3.connect("file:%s?mode=ro" % path.replace("\\", "/"), uri=True)
+        con = sqlite3.connect(sqlite_read_only(path), uri=True)
         try:
             row = con.execute("PRAGMA quick_check").fetchone()
         finally:

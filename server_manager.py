@@ -20,7 +20,7 @@ import urllib.request
 from pathlib import Path
 import yaml
 
-from core.paths import atomic_write_json, backup_path, read_json_for_update, set_aside
+from core.paths import atomic_write_json, backup_path, read_json_for_update, set_aside, sqlite_read_only
 from core.process_manager import MetricsSampler, kill_tree, pid_alive, process_create_time
 from core import safe_write
 
@@ -319,7 +319,7 @@ def sqlite_snapshot(path: str) -> str | None:
     fd, tmp = tempfile.mkstemp(prefix="tofusm_snap_", suffix=".db")
     os.close(fd)
     try:
-        src = sqlite3.connect("file:" + Path(path).as_posix() + "?mode=ro", uri=True, timeout=30)
+        src = sqlite3.connect(sqlite_read_only(path), uri=True, timeout=30)
         dst = sqlite3.connect(tmp)
         try:
             src.backup(dst, pages=4096, sleep=0.01)
@@ -2787,7 +2787,9 @@ class ServerManager:
 
         full_path = self._safe_server_path(srv_def, file_rel)
         fmt = self._detect_config_format(full_path)
-        text = Path(full_path).read_text(encoding="utf-8", errors="replace")
+        from core import text_codec
+        text = text_codec.decode(Path(full_path).read_bytes())[0]      # UTF-16 and old code pages too
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
 
         # A file that doesn't parse still opens as plain text, so a broken
         # config can be fixed in the editor instead of being impossible to open.
@@ -2818,6 +2820,18 @@ class ServerManager:
             return {"path": full_path, "format": "kv", "data": kv, "raw_text": text}
         return {"path": full_path, "format": "text", "data": None, "raw_text": text}
 
+    @staticmethod
+    def _write_config_text(path: str, text: str) -> None:
+        """Save a settings file whole, in the encoding and with the line endings it already has."""
+        from core import text_codec
+        old, enc = text_codec.read(path)
+        nl = "\r\n" if "\r\n" in old else "\n" if "\n" in old else os.linesep
+        if text.startswith("\ufeff"):
+            text = text[1:]
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
+        text = text.replace("\n", nl)
+        safe_write.write_bytes(path, text_codec.encode(text, enc))
+
     def save_config(self, server_id: str, file_rel: str, payload: dict) -> None:
         """Save config with automatic backup, preserving format."""
         servers = self.load_servers()
@@ -2828,7 +2842,7 @@ class ServerManager:
         full_path = self._safe_server_path(srv_def, file_rel)
         fmt = payload.get("format") or self._detect_config_format(full_path)
         ts = time.strftime("%Y%m%d_%H%M%S")
-        shutil.copy2(full_path, f"{full_path}.bak.{ts}")
+        safe_write.backup(full_path, f"{full_path}.bak.{ts}")
 
         data = payload.get("data", payload)
         raw = payload.get("raw_text")
@@ -2837,24 +2851,24 @@ class ServerManager:
         # needed and supplied verbatim text. Write it unchanged (preserves the
         # user's hand-edited content and formatting for every format).
         if raw is not None:
-            Path(full_path).write_text(raw, encoding="utf-8")
-            return
-
+            text = raw
         # Structured form mode: re-serialize the parsed data for the format.
-        if fmt == "json":
+        elif fmt == "json":
             import json as _json
-            Path(full_path).write_text(_json.dumps(data, indent=2), encoding="utf-8")
+            text = _json.dumps(data, indent=2)
         elif fmt == "yaml":
-            Path(full_path).write_text(yaml.dump(data, default_flow_style=False), encoding="utf-8")
+            text = yaml.dump(data, default_flow_style=False)
         elif fmt == "toml":
             import toml as _toml
-            Path(full_path).write_text(_toml.dumps(data), encoding="utf-8")
+            text = _toml.dumps(data)
         elif fmt == "ini":
-            Path(full_path).write_text(self._write_ini_config(data), encoding="utf-8")
+            text = self._write_ini_config(data)
         elif fmt == "kv":
-            Path(full_path).write_text(self._write_kv_config(data), encoding="utf-8")
+            text = self._write_kv_config(data)
         else:
-            Path(full_path).write_text(str(data), encoding="utf-8")
+            text = str(data)
+
+        self._write_config_text(full_path, text)
 
     # ── Batch File Editor ─────────────────────────────────
 

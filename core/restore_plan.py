@@ -14,9 +14,11 @@ Windows user folder may hold other servers' worlds too).
 """
 
 import json
+import lzma
 import re
 import os
 import zipfile
+import zlib
 from pathlib import PurePosixPath
 from typing import Dict, Iterable, List, Optional, Set, Tuple
 
@@ -29,12 +31,16 @@ def norm(p: str) -> str:
     return os.path.normcase(os.path.abspath(p))
 
 
+# Exceptions that indicate a zip file is damaged (raised by testzip on corrupted data).
+DAMAGED = (zlib.error, lzma.LZMAError, EOFError, NotImplementedError, RuntimeError)
+
+
 def check_zip(path) -> None:
     """Raise a plain error when the backup file is damaged (before anything is changed)."""
     try:
         with zipfile.ZipFile(path, "r") as z:
             bad = z.testzip()
-    except (zipfile.BadZipFile, OSError, EOFError, ValueError) as e:
+    except (zipfile.BadZipFile, OSError, EOFError, ValueError) + DAMAGED as e:
         raise RuntimeError("This backup file is damaged or isn't a backup (%s), so Tofu didn't restore it. "
                            "Nothing was changed. Pick another backup." % str(e)[:200])
     if bad:

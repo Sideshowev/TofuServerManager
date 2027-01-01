@@ -798,8 +798,8 @@ def _zomboid_has_admin(args: str) -> bool:
         return False
     try:
         import sqlite3
-        from pathlib import Path
-        con = sqlite3.connect(Path(db).resolve().as_uri() + "?mode=ro", uri=True, timeout=2)
+        from core.paths import sqlite_read_only
+        con = sqlite3.connect(sqlite_read_only(db), uri=True, timeout=2)
         try:
             return con.execute("SELECT 1 FROM whitelist WHERE username = 'admin' LIMIT 1").fetchone() is not None
         finally:
