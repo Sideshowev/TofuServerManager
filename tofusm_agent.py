@@ -513,6 +513,8 @@ class TofuSMAgent:
             agent_log(f"[ERROR] {name}: crashed {info.get('restarts')} times in a row; auto-restart paused")
         elif event == "start_failed":
             agent_log(f"[ERROR] {name}: stopped for a restart but couldn't start again: {info.get('error')}")
+        elif event == "stop_failed":
+            agent_log(f"[ERROR] {name}: couldn't be stopped: {info.get('error')}")
         elif event in ("started", "stopped", "restarting", "updating", "update_failed"):
             extra = {k: v for k, v in info.items() if k != "name"}
             agent_log(f"[INFO] {name}: {event} {extra if extra else ''}".rstrip())

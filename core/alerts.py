@@ -29,7 +29,8 @@ import time
 import urllib.request
 from typing import Callable, Dict, Optional
 
-ALL_EVENTS = ("crash", "gave_up", "frozen", "start_failed", "update_failed", "backup_failed", "ram", "disk")
+ALL_EVENTS = ("crash", "gave_up", "frozen", "start_failed", "stop_failed", "update_failed", "backup_failed", "ram",
+              "disk")
 # the events there were before "frozen": a saved list with all of these ticked gets new ones too
 _FIRST_EVENTS = ("crash", "gave_up", "update_failed", "backup_failed", "ram", "disk")
 EVENT_LABELS = {
@@ -37,12 +38,13 @@ EVENT_LABELS = {
     "gave_up": "A server keeps crashing (auto-restart gave up)",
     "frozen": "A server stopped responding (still running but frozen)",
     "start_failed": "A server couldn't restart, or start by itself",
+    "stop_failed": "A server couldn't be stopped",
     "update_failed": "A game update failed",
     "backup_failed": "A backup failed",
     "ram": "RAM is running high",
     "disk": "Disk space is low",
 }
-COOLDOWN = {"crash": 600, "gave_up": 60, "start_failed": 300, "frozen": 3600, "update_failed": 1800, "backup_failed": 3600,
+COOLDOWN = {"crash": 600, "gave_up": 60, "start_failed": 300, "stop_failed": 3600, "frozen": 3600, "update_failed": 1800, "backup_failed": 3600,
             "ram": 3600, "disk": 6 * 3600, "test": 0}
 RETRY_AFTER_FAILURE = 60      # seconds before an alert that reached nobody may be sent again
 # an alert that reached nobody (no internet yet after a power cut) is kept and tried again after these waits
@@ -306,6 +308,9 @@ class AlertCenter:
                 info.get("when"), "Tofu stopped it to restart it, but it couldn't start again: ")
             self.notify("start_failed", server_id, f"\U0001F6D1 {name} is down",
                         first + f"{str(info.get('error') or '')[:1200]}\nStart it from Tofu once that's fixed.")
+        elif event == "stop_failed":
+            self.notify("stop_failed", server_id, f"\u26A0\uFE0F {name} won't stop",
+                        str(info.get("error") or "")[:1500], level="warn")
         elif event == "update_failed":
             self.notify("update_failed", server_id, f"⚠️ Update failed: {name}",
                         str(info.get("error") or "")[:1500], level="warn")

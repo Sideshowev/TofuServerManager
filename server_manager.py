@@ -2161,9 +2161,12 @@ class ServerManager:
                 with self._lock:
                     self._stop_requested.discard(server_id)
                 self._audit("server_stop_failed", server_id, user=user)
-                raise RuntimeError("%s didn't stop: Windows wouldn't let Tofu end it (process %s). It may have been "
-                                   "started as administrator or by another user. End it in Task Manager (run as "
-                                   "administrator if needed), then press Stop again." % (name, info.pid))
+                text = ("%s didn't stop: Windows wouldn't let Tofu end it (process %s). "
+                        "It may have been started as administrator or by another user. "
+                        "End it in Task Manager (run as administrator if needed), then press Stop again."
+                        % (name, info.pid))
+                self._emit("stop_failed", server_id, name=name, error=text, user=user)
+                raise RuntimeError(text)
         info.close_log()
 
         with self._lock:
