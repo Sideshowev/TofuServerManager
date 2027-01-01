@@ -22,6 +22,8 @@ import shutil
 import time
 from typing import Callable, Dict, List, Optional
 
+from core import safe_write
+
 MODES = ("off", "notify", "auto")
 ROLLBACK_HOURS = 3
 SNAPSHOT_MAX_BYTES = 5 * 1024 ** 3
@@ -284,6 +286,36 @@ def _reactivate(mgr, server_id: str, log: Callable[[str], None] = print):
         log("[WARN] after the mod rollback for %s: %s" % (server_id, e))
 
 
+def _put_back(snap: str, folder: str, aside: str) -> str:
+    """Put the old mods (snap) in place of folder; what was there goes to aside. The copy is made in full
+    first, so a full drive or a file in use leaves the mods as they were: a world that loads without its
+    mods loses everything made with them. Returns where the replaced mods are."""
+    new = folder.rstrip("\\/") + ".tofu-new"
+    old = folder.rstrip("\\/") + ".tofu-old-" + time.strftime("%Y%m%d-%H%M%S")
+    shutil.rmtree(new, ignore_errors=True)
+    try:
+        shutil.copytree(snap, new)
+        if os.path.isdir(folder):
+            safe_write.patient(folder, lambda: os.replace(folder, old))
+        try:
+            safe_write.patient(folder, lambda: os.replace(new, folder))
+        except OSError:
+            if os.path.isdir(old):
+                os.replace(old, folder)
+            raise
+    except Exception:
+        shutil.rmtree(new, ignore_errors=True)
+        raise
+    if not os.path.isdir(old):
+        return aside
+    try:
+        os.makedirs(os.path.dirname(aside), exist_ok=True)
+        shutil.move(old, aside)
+        return aside
+    except OSError:
+        return old if os.path.isdir(old) else aside
+
+
 def on_crash(mgr, server_id: str, notify: Optional[Callable[[str, str], None]] = None,
              log: Callable[[str], None] = print) -> bool:
     """Called (synchronously) when a server crashes. Roll back a recent automatic
@@ -305,12 +337,15 @@ def on_crash(mgr, server_id: str, notify: Optional[Callable[[str, str], None]] =
     aside = os.path.join(str(mgr.config_path.parent), "backups", server_id,
                          "rolled-back-mods-" + time.strftime("%Y%m%d-%H%M%S"))
     try:
-        if os.path.isdir(folder):
-            shutil.move(folder, aside)
-        shutil.copytree(snap, folder)
+        aside = _put_back(snap, folder, aside)
     except Exception as e:
         log("[ERROR] mod rollback for %s failed: %s" % (name, e))
         mgr._write_registry(server_id, mod_rollback=rec)
+        if notify:
+            notify("\u26A0\uFE0F %s crashed after its mods updated" % name,
+                   "Updated: %s. Tofu couldn't put the old mods back (%s), so the new ones are still there. Check the "
+                   "free space on the drive, and pin or remove the mod that broke it."
+                   % (", ".join(n for n in rec.get("names") or [] if n), e))
         return False
     for k in rec.get("ids") or rec.get("keys") or []:
         set_pin(mgr, server_id, k, True, user="rollback")
