@@ -7,7 +7,8 @@ Leave it empty to turn the check off for builds you don't publish; people can
 also point it elsewhere with the "update_repo" setting.
 """
 
-VERSION = "1.1.19"     # 1.1.15: SteamCMD installs judged by what SteamCMD says (not its exit code); no
+VERSION = "1.1.22"     # 1.1.15: SteamCMD installs judged by what SteamCMD says (not its exit code); no
+# 1.1.22: gserver night-loop work through Jan 1 1:44 PM (imports, ports, alerts, backups, start.bat) joined with the cloud rounds 1.1.10 to 1.1.20.
 # 1.1.16: Jan 1 night loop rounds 26-32 (SteamCMD start line, Hytale drive root, whole mod replace, 7DTD random worlds and dashboard port, comments kept, ARK shared cluster folder, Steam login steps).
 # 1.1.17: rounds 33-38 (web sign-in tied to the browser, POST sign-out, one Watchdog across Windows sessions, 7DTD started directly instead of startdedicated.bat, ARK second install shares uploads, query port from settings file, up line found in long logs).
 # 1.1.18: rounds 39-45 (mod fixes: Project Zomboid keeps existing mods and finds Build 42 IDs, wrapper-folder zips and 7DTD modlets, Thunderstore off-mod updates, Conan/Arma/DayZ Workshop copies and keys, missing Workshop folders, Fabric version, no half copies, ARK Evolved SteamCMD for its own mod downloads).
