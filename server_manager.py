@@ -5102,8 +5102,14 @@ class ServerManager:
         from core import backup_retention
         # the newest backup that isn't missing anything always stays, however many incomplete ones come
         # after it (the drive with the saves is unplugged, a save folder moved)
-        pruned = self._prune_backups(dest, keep + 1 if (skipped and keep > 0) else keep, backup_notes.kept(dest),
-                                     backup_retention.tiers(self), always=backup_notes.last_whole(dest, dest))
+        try:
+            marked = backup_notes.kept(dest)
+        except OSError as e:      # which ones to keep isn't known just now: clean up after the next backup
+            print(f"[WARN] old backups of {server_id} weren't cleaned up this time, the notes are in use: {e}")
+            pruned = 0
+        else:
+            pruned = self._prune_backups(dest, keep + 1 if (skipped and keep > 0) else keep, marked,
+                                         backup_retention.tiers(self), always=backup_notes.last_whole(dest, dest))
         if pruned:
             backup_notes.tidy(dest)
         if self.db is not None:
@@ -5169,9 +5175,15 @@ class ServerManager:
             notes = backup_notes.folder(self, server_id)
             # this PC's last whole one too: the note that an older copy here misses something is gone
             # once that backup is cleaned up on this PC, so the copies alone can't tell
-            self._prune_backups(folder, int(keep or self.get_setting("backup_keep", 10) or 10),
-                                backup_notes.kept(notes), backup_retention.tiers(self),
-                                always=backup_notes.last_whole(notes, notes) | backup_notes.last_whole(folder, notes))
+            try:
+                marked = backup_notes.kept(notes)
+            except OSError as e:
+                print(f"[WARN] old copies of {server_id} weren't cleaned up this time, the notes are in use: {e}")
+            else:
+                self._prune_backups(folder, int(keep or self.get_setting("backup_keep", 10) or 10),
+                                    marked, backup_retention.tiers(self),
+                                    always=backup_notes.last_whole(notes, notes)
+                                    | backup_notes.last_whole(folder, notes))
             if os.path.getsize(dest) != os.path.getsize(zip_path):
                 raise OSError("the copy is incomplete")
             self._mirror_status(True, target)

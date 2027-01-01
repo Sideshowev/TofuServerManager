@@ -17,6 +17,8 @@ import time
 from pathlib import Path
 from typing import Dict, Optional
 
+from core import file_lock, safe_write
+
 FILE = "tofusm_backups.json"
 NOTE_MAX = 120
 
@@ -34,11 +36,30 @@ def folder(mgr, server_id: str) -> Path:
     return mgr.config_path.parent / "backups" / server_id
 
 
-def read(where: Path) -> Dict[str, dict]:
+def _turn(where: Path):
+    """One change to the notes at a time. The lock file sits beside the folder, which holds only backups."""
+    where = Path(where)
+    return file_lock.held(where.parent / (where.name + ".notes"))
+
+
+def _load(where: Path) -> Dict[str, dict]:
+    """The notes, for a change or a clean-up. A file another program holds for a moment is read again; if it
+    stays held this raises OSError: taken for empty, every "keep this one" would be gone."""
+    path = Path(where) / FILE
     try:
-        data = json.loads((Path(where) / FILE).read_text(encoding="utf-8"))
-        return {k: v for k, v in data.items() if isinstance(v, dict)} if isinstance(data, dict) else {}
-    except (OSError, ValueError):
+        data = safe_write.patient(str(path), lambda: json.loads(path.read_text(encoding="utf-8")))
+    except (FileNotFoundError, ValueError):
+        return {}
+    if isinstance(data, dict):
+        return {k: v for k, v in data.items() if isinstance(v, dict)}
+    return {}
+
+
+def read(where: Path) -> Dict[str, dict]:
+    """The notes, to show them."""
+    try:
+        return _load(where)
+    except OSError:
         return {}
 
 
@@ -50,20 +71,22 @@ def _write(where: Path, data: Dict[str, dict]) -> None:
 
 
 def kept(where: Path) -> set:
-    return {k for k, v in read(where).items() if v.get("keep")}
+    """Names marked "keep". Raises OSError when the notes can't be read, so nothing is cleaned up then."""
+    return {k for k, v in _load(where).items() if v.get("keep")}
 
 
 def record(where: Path, name: str, reason: str, whole: bool = True) -> None:
     """Called when a backup is made."""
     try:
-        data = read(where)
-        entry = data.setdefault(name, {})
-        entry["reason"] = str(reason or "manual")[:40]
-        if whole:
-            entry.pop("missing", None)
-        else:
-            entry["missing"] = True
-        _write(where, data)
+        with _turn(where):
+            data = _load(where)
+            entry = data.setdefault(name, {})
+            entry["reason"] = str(reason or "manual")[:40]
+            if whole:
+                entry.pop("missing", None)
+            else:
+                entry["missing"] = True
+            _write(where, data)
     except OSError:
         pass
 
@@ -93,9 +116,10 @@ def last_whole(zips: Path, notes: Path) -> set:
 def tidy(where: Path) -> None:
     """Drop notes of backups the clean-up removed."""
     try:
-        data = read(where)
-        if data:
-            _write(where, data)
+        with _turn(where):
+            data = _load(where)
+            if data:
+                _write(where, data)
     except OSError:
         pass
 
@@ -123,22 +147,23 @@ def set_note(mgr, server_id: str, name: str, note: Optional[str] = None, keep: O
     if not mgr.get_server(server_id):
         raise ValueError("Server not found")
     p = _find(mgr, server_id, name)
-    data = read(p.parent)
-    entry = data.setdefault(name, {})
-    if note is not None:
-        note = " ".join(str(note).split())
-        if len(note) > NOTE_MAX:
-            raise ValueError("Keep the note to %d characters." % NOTE_MAX)
-        if note:
-            entry["note"] = note
-        else:
-            entry.pop("note", None)
-    if keep is not None:
-        if keep:
-            entry["keep"] = True
-        else:
-            entry.pop("keep", None)
-    _write(p.parent, data)
+    with _turn(p.parent):
+        data = _load(p.parent)
+        entry = data.setdefault(name, {})
+        if note is not None:
+            note = " ".join(str(note).split())
+            if len(note) > NOTE_MAX:
+                raise ValueError("Keep the note to %d characters." % NOTE_MAX)
+            if note:
+                entry["note"] = note
+            else:
+                entry.pop("note", None)
+        if keep is not None:
+            if keep:
+                entry["keep"] = True
+            else:
+                entry.pop("keep", None)
+        _write(p.parent, data)
     mgr._audit("backup_note", server_id, user=user, backup=name,
                **({"keep": bool(keep)} if keep is not None else {}))
     return {"name": name, "note": entry.get("note", ""), "keep": bool(entry.get("keep"))}
@@ -148,12 +173,13 @@ def delete(mgr, server_id: str, name: str, user: str = "system") -> dict:
     if not mgr.get_server(server_id):
         raise ValueError("Server not found")
     p = _find(mgr, server_id, name)
-    data = read(p.parent)
-    if (data.get(name) or {}).get("keep"):
-        raise ValueError("This backup is marked to keep. Untick Keep first if you really want it gone.")
-    size = p.stat().st_size
-    os.unlink(p)
-    data.pop(name, None)
-    _write(p.parent, data)
+    with _turn(p.parent):
+        data = _load(p.parent)
+        if (data.get(name) or {}).get("keep"):
+            raise ValueError("This backup is marked to keep. Untick Keep first if you really want it gone.")
+        size = p.stat().st_size
+        os.unlink(p)
+        data.pop(name, None)
+        _write(p.parent, data)
     mgr._audit("backup_delete", server_id, user=user, backup=name)
     return {"deleted": name, "freed": size}

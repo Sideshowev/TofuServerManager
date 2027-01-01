@@ -158,16 +158,18 @@ def tasks(base, server_id: str, runs: Optional[dict] = None, now: Optional[float
 
 def _write(base, fn) -> dict:
     """Re-read right before writing so a change made elsewhere meanwhile isn't lost."""
+    from core import file_lock
     from core.paths import atomic_write_json, set_aside
     p = state_path(base)
-    state, damaged = _read_state(base)
-    out = fn(state)
-    if damaged:
-        try:
-            set_aside(p)                     # keep what was in the damaged file
-        except OSError:
-            pass
-    atomic_write_json(p, state, keep_backup=True)
+    with file_lock.held(p):       # two saves at once: the second must build on the first
+        state, damaged = _read_state(base)
+        out = fn(state)
+        if damaged:
+            try:
+                set_aside(p)                     # keep what was in the damaged file
+            except OSError:
+                pass
+        atomic_write_json(p, state, keep_backup=True)
     return out
 
 

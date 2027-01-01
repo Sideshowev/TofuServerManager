@@ -99,7 +99,10 @@ def wanted(mgr, sid: str) -> List[Path]:
     if not folder.is_dir():
         return []
     from core import backup_retention
-    kept = backup_notes.kept(folder)
+    try:
+        kept = backup_notes.kept(folder)
+    except OSError:       # only decides what to copy, nothing is removed here
+        kept = set()
     regular = [f for f in folder.glob("*.zip") if not f.name.startswith("pre_restore_")]
     regular.sort(key=lambda f: f.stat().st_mtime, reverse=True)
     t = backup_retention.tiers(mgr)
