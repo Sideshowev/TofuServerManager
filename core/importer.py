@@ -316,7 +316,7 @@ def _add_last_launch(hit: dict) -> None:
         return
     try:
         from core import last_launch
-        args, note = last_launch.recover(hit["directory"], str(hit.get("appId") or ""))
+        args, note = last_launch.recover(hit["directory"], str(hit.get("appId") or ""), hit.get("executable") or "")
     except Exception as e:                      # reading old logs must never break a scan
         print(f"[WARN] last launch for {hit.get('directory')}: {e}")
         return
@@ -329,6 +329,41 @@ def _add_last_launch(hit: dict) -> None:
     if port and not st.get("port"):
         st["port"] = port
     hit["notes"] = list(hit.get("notes") or []) + [note]
+
+
+def _vintage_data(entry: dict, others: List[dict]) -> None:
+    """Say which data folder an added Vintage Story server uses. Without --dataPath every one on the PC
+    runs the single world in AppData, whatever folder Tofu shows."""
+    if entry.get("type") != "vintage-story":
+        return
+    launch_args = entry.get("launchArgs") or ""
+    if "--datapath" in launch_args.lower():
+        return
+
+    from server_manager import vs_data_path
+
+    own = os.path.join(entry["directory"], "Data")
+    shared = os.path.join(os.environ.get("APPDATA") or "", "VintagestoryData") if os.environ.get("APPDATA") else ""
+
+    def used(p: str) -> bool:
+        return os.path.isfile(os.path.join(p, "serverconfig.json")) or os.path.isdir(os.path.join(p, "Saves"))
+
+    def same(a: str, b: str) -> bool:
+        return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+
+    data = ""
+    for name in ("Data", "VintageStoryData", "data"):
+        candidate = os.path.join(entry["directory"], name)
+        if used(candidate):
+            data = candidate
+            break
+
+    # a server has run there, so that is the owner's world
+    if not data and shared and os.path.isfile(os.path.join(shared, "serverconfig.json")):
+        if not any(o.get("type") == "vintage-story" and same(vs_data_path(o), shared) for o in others):
+            data = shared
+
+    entry["launchArgs"] = ('%s --dataPath "%s"' % (launch_args, data or own)).strip()
 
 
 def import_servers(mgr, items: List[dict], user: str = "gui") -> List[dict]:
@@ -356,6 +391,7 @@ def import_servers(mgr, items: List[dict], user: str = "gui") -> List[dict]:
                  "updateBeforeStart": False, "folder": ""}
         entry.update(_safe_settings(it.get("settings")))
         entry.update(ark)
+        _vintage_data(entry, servers)
         if ark.get("clusterId") and isinstance(it.get("cluster_settings"), dict):
             clusters.setdefault(ark["clusterId"], it["cluster_settings"])
         extra[entry["id"]] = (it.get("from"), it.get("schedule"))

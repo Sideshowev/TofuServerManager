@@ -21,6 +21,7 @@ LINE = re.compile(r"(?i)(?:LogInit:\s*)?Command ?line:\s*(.*\S)\s*$")
 HEAD_BYTES = 256 * 1024          # the launch line is written in the first moments of a log
 MAX_LOGS = 6
 ARK_APPS = {"2430930": "_WP", "376030": ""}      # ASA maps end in _WP, ASE maps don't
+NOT_A_START = ("rem ", "::", "echo ", "if ", "for ", "set ", "title ", "cd ", "taskkill", "tasklist", "del ", "copy ")
 DATED_SAVE = re.compile(r"_\d\d\.\d\d\.\d{4}_\d\d\.\d\d\.\d\d$")   # ARK's own timed backups
 
 
@@ -59,6 +60,90 @@ def from_logs(directory: str) -> str:
     return ""
 
 
+def from_start_file(directory: str, exe: str) -> str:
+    """The start options in the owner's own start file (.bat or .cmd beside the server), or ""."""
+    if not exe:
+        return ""
+
+    # List .bat/.cmd files, newest first; on OSError return ""
+    try:
+        files = glob.glob(os.path.join(glob.escape(directory), "*.[bB][aA][tT]")) + \
+                glob.glob(os.path.join(glob.escape(directory), "*.[cC][mM][dD]"))
+    except OSError:
+        return ""
+    # sort by mtime descending
+    try:
+        files.sort(key=os.path.getmtime, reverse=True)
+    except OSError:
+        return ""
+
+    stem = os.path.splitext(os.path.basename(exe))[0]  # file name without extension
+
+    for filepath in files:
+        # Skip files larger than 65536 bytes; read with utf-8-sig, errors="replace"
+        try:
+            if os.path.getsize(filepath) > 65536:
+                continue
+            with open(filepath, "r", encoding="utf-8-sig", errors="replace") as f:
+                text = f.read()
+        except OSError:
+            continue
+
+        # Join lines that end with a caret (line continuation)
+        text = re.sub(r"\^[ \t]*\r?\n", " ", text)
+        text = re.sub(r"(?i)%~dp0", lambda _m: directory + os.sep, text)      # "this file's folder"
+
+        for line in text.splitlines():
+            stripped = line.strip()
+            if not stripped:
+                continue
+            # Skip comment-like lines
+            lowered = stripped.lower()
+            after_at = lowered.lstrip("@").lstrip()
+            if after_at.startswith(NOT_A_START):
+                continue
+
+            # Look for program's file name as a whole word, with optional path and quotes
+            pattern = r'(?i)(?:^|[\s"\\/@])%s(?:\.exe)?"?(?=\s|$)(.*)$' % re.escape(stem)
+            m = re.search(pattern, stripped)
+            if not m:
+                continue
+
+            # Cut off args at first " >", " 2>", " | " or " & " that is outside double quotes
+            raw_args = m.group(1)
+            # find where to cut
+            cut_index = len(raw_args)
+            in_quote = False
+            i = 0
+            while i < len(raw_args):
+                ch = raw_args[i]
+                if ch == '"':
+                    in_quote = not in_quote
+                elif not in_quote:
+                    # check for the operators; they must be at start of a token (after whitespace)
+                    if raw_args[i:i+2] in (" >", "2>"):
+                        cut_index = i
+                        break
+                    if raw_args[i:i+3] == " | ":
+                        cut_index = i
+                        break
+                    if raw_args[i] == "&":
+                        cut_index = i
+                        break
+                i += 1
+            args = raw_args[:cut_index].strip()
+
+            args = re.sub(r'%\*', '', args)
+
+            # If args empty or still contains "%": stop with this file, continue to next file
+            if not args or '%' in args:
+                continue
+
+            return " ".join(args.split())
+
+    return ""
+
+
 def ark_map_from_saves(directory: str, app_id: str) -> str:
     """The map of the newest ARK save ("Ragnarok_WP"), or ""."""
     suffix = ARK_APPS.get(str(app_id or ""))
@@ -92,11 +177,14 @@ def port_of(args: str) -> Optional[int]:
     return None
 
 
-def recover(directory: str, app_id: str) -> Tuple[str, str]:
+def recover(directory: str, app_id: str, exe: str = "") -> Tuple[str, str]:
     """(launch options, a note saying where they came from) - ("", "") when nothing is known."""
     line = from_logs(directory)
     if line:
         return line, "Launch options from its last run (its own log), so it starts the same map, mods and ports."
+    line = from_start_file(directory, exe)
+    if line:
+        return line, "Launch options from its own start file, so it keeps its name, world and ports."
     mp = ark_map_from_saves(directory, app_id)
     if mp:
         return mp + "?listen", "Starts %s, the map it saved last. Add its mods and other options in Edit Server." % mp
