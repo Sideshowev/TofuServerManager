@@ -57,13 +57,32 @@ def _set_writable(path: str, writable: bool) -> None:
         pass
 
 
+def patient(path: str, action):
+    """Run action(), trying again for about 2.5 seconds while another program (or
+    another save) holds the file for a moment."""
+    last = None
+    for wait in (0,) + tuple(WAITS):
+        if wait:
+            time.sleep(wait)
+        try:
+            return action()
+        except FileNotFoundError:
+            raise
+        except OSError as e:
+            if isinstance(e, PermissionError) or getattr(e, "winerror", None) in (5, 32, 33):
+                last = e
+                continue
+            raise
+    raise FileBusy(path, last)
+
+
 def backup(path: str, bak: str = None) -> str:
     """Copy path to path.bak (or bak). The copy is left writable, so the next backup can
     replace it even when the original is read-only."""
     bak = bak or path + ".bak"
     if is_read_only(bak):
         _set_writable(bak, True)
-    shutil.copy2(path, bak)
+    patient(path, lambda: shutil.copy2(path, bak))
     if is_read_only(bak):
         _set_writable(bak, True)
     return bak

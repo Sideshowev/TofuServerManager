@@ -58,8 +58,12 @@ def read(path: str) -> Tuple[str, Optional[str]]:
     """(text, encoding); ("", None) when the file isn't there."""
     if not os.path.isfile(path):
         return "", None
-    with open(path, "rb") as f:
-        return decode(f.read())
+    from core import safe_write
+
+    def _read_bytes():
+        with open(path, "rb") as f:
+            return f.read()
+    return decode(safe_write.patient(path, _read_bytes))
 
 
 def encoding_of(path: str) -> Optional[str]:
