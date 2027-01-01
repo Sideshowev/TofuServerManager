@@ -16,6 +16,7 @@ the copy when Windows says.
 from __future__ import annotations
 
 import os
+import re
 from typing import Dict, List, Optional
 
 # Programs that start a game through a shared runtime: their process is never "this server".
@@ -160,6 +161,45 @@ def find(mgr, srv: dict, exe: str, processes=None) -> List[Dict]:
         out.append({"pid": pid, "name": info.get("name") or os.path.basename(path),
                     "parent": _parent_name(info.get("ppid"), psutil)})
     return out
+
+
+def command_line(pid) -> List[str]:
+    """What a program was started with, without the program itself; [] when Windows won't say."""
+    try:
+        from core.process_manager import psutil
+        return list(psutil.Process(pid).cmdline()[1:])
+    except Exception:
+        return []
+
+
+def same_server(mine: List[str], theirs: List[str]) -> bool:
+    """Both command lines run the same server: the same map, and the same world folder or game port. Servers that
+    share one install folder (the maps of an ARK cluster) can only be told apart this way."""
+    if not mine or not theirs:
+        return False
+
+    def first(args):
+        return str(args[0]).split("?")[0].strip().lower()
+
+    if first(mine) != first(theirs):
+        return False
+
+    def value(args, name):
+        text = " ".join(args)
+        m = re.search(r'(?:^|[\s?])-?%s=("[^"]*"|[^\s?]+)' % name, text, re.IGNORECASE)
+        if not m:
+            return None
+        result = m.group(1)
+        if result.startswith('"') and result.endswith('"'):
+            result = result[1:-1]
+        return result.lower()
+
+    for name in ("AltSaveDirectoryName", "Port"):
+        a = value(mine, name)
+        b = value(theirs, name)
+        if a and b:
+            return a == b
+    return False
 
 
 def _parent_name(ppid, psutil) -> Optional[str]:

@@ -1428,11 +1428,11 @@ class ServerManager:
     def _outside_copy_check(self, srv_def: dict):
         """Refuse to start a second copy of a server that is already running outside Tofu (the old
         BaoBun program, a start.bat run by hand): the second copy closes at once and looks like a
-        restart loop (core/outside_copy.py). When other Tofu servers share the install folder, an
-        outside copy could be any of them, so it's only a warning there."""
+        restart loop (core/outside_copy.py). When other Tofu servers share the install folder, the
+        copy's own options tell which one it is; when they don't, it's only a warning there."""
         try:
             from core import outside_copy
-            exe, _args = self._resolve_executable(srv_def)
+            exe, args = self._resolve_executable(srv_def)
             copies = outside_copy.find(self, srv_def, exe)
         except Exception as e:
             print(f"[WARN] outside copy check skipped for {srv_def.get('name')}: {e}")
@@ -1441,6 +1441,10 @@ class ServerManager:
             return
         text = outside_copy.message(srv_def, copies)
         if len(self.install_group(srv_def["id"])) > 1:
+            # the copy's own options say which of them it is
+            same = [c for c in copies if outside_copy.same_server(args, outside_copy.command_line(c["pid"]))]
+            if same:
+                raise RuntimeError(outside_copy.message(srv_def, same))
             print(f"[WARN] {srv_def.get('name')}: {text}")
             self._emit("port_warning", srv_def["id"], name=srv_def.get("name"), message=text)
             return
