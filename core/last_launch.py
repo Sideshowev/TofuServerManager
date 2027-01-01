@@ -62,7 +62,7 @@ def from_logs(directory: str) -> str:
 
 def from_start_file(directory: str, exe: str) -> str:
     """The start options in the owner's own start file (.bat or .cmd beside the server), or ""."""
-    if not exe:
+    if not (exe or "").lower().endswith(".exe"):
         return ""
 
     # List .bat/.cmd files, newest first; on OSError return ""

@@ -50,6 +50,67 @@ def _manifest_app_ids(d: str) -> List[str]:
         return []
 
 
+# Source games all run srcds.exe; the folder with the game's gameinfo.txt says which game it is
+SOURCE_GAMES = {"garrysmod": "4020", "tf": "232250", "cstrike": "232330", "dod": "232290", "hl2mp": "232370",
+                "left4dead2": "222860", "left4dead": "222840", "csgo": "740", "doi": "462310", "bms": "346680",
+                "reactivedrop": "582400", "nmrih": "317670", "hl1mp": "255470"}
+
+
+def _source_app(d: str, entries: Dict[str, str]) -> str:
+    """The app id of the Source game installed in d, or ""."""
+    for folder, app_id in SOURCE_GAMES.items():
+        real_name = entries.get(folder)
+        if real_name is None:
+            continue
+        if os.path.isfile(os.path.join(d, real_name, "gameinfo.txt")):
+            return app_id
+    return ""
+
+
+def _minecraft_program(d: str, entries: Dict[str, str]) -> tuple:
+    """(file name, {"mcVersion", "mcLoader"} as far as known) of the program that starts a Minecraft
+    server: the mod loader's own, never an installer or the plain game beside it."""
+    jars = [n for n in sorted(entries) if n.endswith(".jar") and "installer" not in n]
+
+    # NeoForge or Forge 1.17+
+    if "run.bat" in entries:
+        try:
+            with open(os.path.join(d, entries["run.bat"]), encoding="utf-8", errors="replace") as f:
+                text = f.read()
+        except OSError:
+            text = ""
+        m = re.search(r"(?i)libraries[\\/]net[\\/](neoforged|minecraftforge)[\\/](?:neo)?forge[\\/]"
+                      r"([\w.\-]+)[\\/]win_args\.txt", text)
+        if m:
+            loader_name = m.group(1)
+            if loader_name.lower() == "neoforged":
+                return (entries["run.bat"], {"mcLoader": "neoforge"})
+            # minecraftforge
+            version = m.group(2).split("-")[0]
+            return (entries["run.bat"], {"mcLoader": "forge", "mcVersion": version})
+
+    # Fabric
+    for n in jars:
+        m = re.match(r"fabric-server-mc\.([\d.]+)-loader", n)
+        if m:
+            return (entries[n], {"mcLoader": "fabric", "mcVersion": m.group(1)})
+    if "fabric-server-launch.jar" in entries:
+        return (entries["fabric-server-launch.jar"], {"mcLoader": "fabric"})
+
+    # Old Forge
+    for n in reversed(jars):
+        m = re.match(r"forge-(\d+\.\d+(?:\.\d+)?)-", n)
+        if m:
+            return (entries[n], {"mcLoader": "forge", "mcVersion": m.group(1)})
+
+    # fallback
+    if "server.jar" in entries:
+        return (entries["server.jar"], {})
+    if jars:
+        return (entries[jars[0]], {})
+    return ("server.jar", {})
+
+
 def _match_dir(d: str, entries: Dict[str, str], presets, by_first) -> Optional[dict]:
     app_ids = _manifest_app_ids(d)
     hits = []
@@ -61,17 +122,20 @@ def _match_dir(d: str, entries: Dict[str, str], presets, by_first) -> Optional[d
     for low, (name, typ) in EXTRA.items():
         if low in entries:
             hits.append((name, presets.get(name) or {"type": typ, "port": 42420}, os.path.join(d, entries[low])))
-    if not hits:
+    if all(full.lower().endswith(".jar") for _n, _p, full in hits):      # nothing, or a Minecraft server.jar
         if "server.properties" in entries and ("eula.txt" in entries or any(e.endswith(".jar") for e in entries)):
-            jar = next((entries[e] for e in sorted(entries) if e.endswith(".jar")), "server.jar")
+            jar, info = _minecraft_program(d, entries)
             p = presets.get("Minecraft (Java)") or {"type": "custom", "port": 25565}
             return {"game": "Minecraft (Java)", "type": p.get("type", "custom"), "appId": None,
-                    "executable": os.path.join(d, jar), "port": p.get("port"), "directory": d}
+                    "executable": os.path.join(d, jar), "port": p.get("port"), "directory": d,
+                    **({"settings": info} if info else {})}
+    if not hits:
         return None
     # several games share an exe name (srcds.exe): prefer the one the Steam manifest names
-    if app_ids:
+    which = app_ids or [_source_app(d, entries)]
+    if len(hits) > 1:
         for name, p, full in hits:
-            if str(p.get("appId") or "") in app_ids:
+            if p.get("appId") and str(p["appId"]) in which:
                 hits = [(name, p, full)]
                 break
     name, p, full = hits[0]
@@ -435,7 +499,7 @@ def _safe_ark(ark) -> dict:
     return out
 
 
-SETTING_TYPES = {"port": int, "queryPort": int, "launchArgs": str, "priority": str,
+SETTING_TYPES = {"mcVersion": str, "mcLoader": str, "port": int, "queryPort": int, "launchArgs": str, "priority": str,
                  "autoRestart": bool, "manualStart": bool, "updateBeforeStart": bool, "autoUpdateWhenEmpty": bool}
 
 
