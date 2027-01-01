@@ -267,10 +267,14 @@ class ModManager:
             return None
         try:
             latest = (self.mgr.list_server_backups(server_id) or [None])[0]
-            if latest and time.time() - os.path.getmtime(latest["path"]) < BACKUP_FRESH_SECONDS:
+            if latest and not latest.get("missing") \
+                    and time.time() - os.path.getmtime(latest["path"]) < BACKUP_FRESH_SECONDS:
                 return None
             r = self.mgr.backup_server_world(server_id, reason="before-mods")
-            return "World backed up first (%s)." % os.path.basename(r.get("zip_path", ""))
+            name = os.path.basename(r.get("zip_path", ""))
+            if r.get("warning"):
+                return "World backed up first (%s), but: %s" % (name, r["warning"])
+            return "World backed up first (%s)." % name
         except Exception as e:
             return "Couldn't back up the world first (%s)." % e
 

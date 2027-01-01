@@ -101,7 +101,10 @@ def tidy(where: Path) -> None:
 
 
 def describe(entry: dict) -> str:
-    return REASONS.get(entry.get("reason") or "", "")
+    text = REASONS.get(entry.get("reason") or "", "")
+    if entry.get("missing"):
+        return text + ", incomplete" if text else "Incomplete"
+    return text
 
 
 def _find(mgr, server_id: str, name: str) -> Path:

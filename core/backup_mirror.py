@@ -107,7 +107,8 @@ def wanted(mgr, sid: str) -> List[Path]:
     items = [(f.name, f.stat().st_mtime, f.stat().st_size) for f in regular if f.name not in kept]
     stay = backup_retention.choose(items, t["keep"], t["daily"], t["weekly"], t["monthly"], t["max_gb"],
                                    sum(f.stat().st_size for f in regular if f.name in kept))
-    return [f for f in regular if f.name in kept or f.name in stay]
+    whole = backup_notes.last_whole(folder, folder)     # never deleted here, so it belongs there too
+    return [f for f in regular if f.name in kept or f.name in stay or f.name in whole]
 
 
 def missing(mgr, timeout: float = LOOK_TIMEOUT) -> dict:

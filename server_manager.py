@@ -3800,8 +3800,12 @@ class ServerManager:
                 r = self.backup_server_world(sid, reason="before-update")
             except Exception as e:
                 problems.append("%s: %s" % (srv.get("name") or sid, e))
+                self._emit("backup_problem", sid, name=srv.get("name") or sid, error=str(e))
                 print(f"[WARN] backup before the update failed for {sid}: {e}")
                 continue
+            if r.get("warning"):
+                problems.append("%s: %s" % (srv.get("name") or sid, r["warning"]))
+                self._emit("backup_problem", sid, name=srv.get("name") or sid, error=r["warning"])
             name = os.path.basename(r.get("zip_path") or "")
             saved[sid] = name
             build = (builds or {}).get(srv.get("directory"))
@@ -5290,7 +5294,8 @@ class ServerManager:
                 st = f.stat()
                 out.append({"path": str(f), "name": f.name, "size": st.st_size, "mtime": st.st_mtime,
                             "location": "here", "reason": backup_notes.describe(n),
-                            "note": n.get("note", ""), "keep": bool(n.get("keep"))})
+                            "note": n.get("note", ""), "keep": bool(n.get("keep")),
+                            "missing": bool(n.get("missing"))})
         if include_mirror or mirror_list is not None:
             have = {b["name"] for b in out}
             found = self._mirror_backups(server_id) if mirror_list is None else mirror_list

@@ -310,6 +310,9 @@ class AlertCenter:
             self.notify("update_failed", server_id, f"⚠️ Update failed: {name}",
                         str(info.get("error") or "")[:1500], level="warn")
 
+        elif event == "backup_problem":
+            self.backup_failed(server_id, "The backup before the game update: " + str(info.get("error") or ""))
+
     def backup_failed(self, server_id: str, error: str):
         name = (self.mgr.get_server(server_id) or {}).get("name", server_id)
         self.notify("backup_failed", server_id, f"⚠️ Backup failed: {name}", str(error)[:1500],
