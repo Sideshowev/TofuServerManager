@@ -7,7 +7,12 @@ Leave it empty to turn the check off for builds you don't publish; people can
 also point it elsewhere with the "update_repo" setting.
 """
 
-VERSION = "1.1.14"     # 1.1.14: the Discord bot answers only in its own Discord server; passwords in
+VERSION = "1.1.15"     # 1.1.15: SteamCMD installs judged by what SteamCMD says (not its exit code); no
+#               server of an install starts while it updates; scheduled and automatic updates wait for
+#               every ARK map to be empty; failed automatic updates wait hours; Vintage Story updates
+#               put the old version back on a failure; 7 Days to Die stops wait for the world to load;
+#               hand-picked ports checked; Discord's Start ARK starts only the maps it shows
+#        1.1.14: the Discord bot answers only in its own Discord server; passwords in
 #               launch options hidden from the web panel (and kept when its form is saved); settings keep
 #               the decimals typed; Minecraft's server.properties escapes; a switched-off RCON port never
 #               blocks a start; one window runs servers; .bat files with Windows line endings; the

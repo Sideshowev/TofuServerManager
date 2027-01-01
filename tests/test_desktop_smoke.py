@@ -136,6 +136,12 @@ class DesktopSmokeTests(unittest.TestCase):
             self.assertIn("3  In the game", w.steps_lbl.cget("text"))
             self.assertIn("4  Review & install", w.steps_lbl.cget("text"))
             w.name_var.set("Vikings")
+            good = w.base_var.get()
+            w.base_var.set("GameServers")                       # relative: refused, says why
+            w._details_next()
+            pump()
+            self.assertIn("full folder path", w.err_lbl.cget("text"))
+            w.base_var.set(good)
             w._details_next()
             pump()
             keys = {f["kind"]: f["key"] for f in w._ask}

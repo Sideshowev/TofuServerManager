@@ -163,7 +163,10 @@ def unpack_zip_file(path: str, dest: str, strip_single_root: bool = False, progr
             if not rel:
                 continue
             out = os.path.realpath(os.path.join(dest, rel))
-            if os.path.commonpath([out, real]) != real:
+            try:
+                if os.path.commonpath([out, real]) != real:
+                    continue
+            except ValueError:          # another drive (D:\...) inside the zip: never outside the folder
                 continue
             if rel.replace("\\", "/").lower() in skip and os.path.exists(out):
                 continue
@@ -267,6 +270,54 @@ def vs_is_vanilla(srv: dict) -> bool:
     return vs_install_state(srv) == "vanilla"
 
 
+def _swap_in(zip_path: str, d: str, progress=None) -> None:
+    """Update an install from a zip without ever leaving it half old and half new: unpack beside it
+    first (a full disk or a locked file there changes nothing), then put each file in place, keeping
+    the one it replaces; if one can't be replaced, everything goes back as it was."""
+    new = os.path.join(d, "_vs_update_new")
+    old = os.path.join(d, "_vs_update_old")
+    for x in (new, old):
+        shutil.rmtree(x, ignore_errors=True)
+    try:
+        unpack_zip_file(zip_path, new, progress=progress, what="Vintage Story")
+    except Exception as e:
+        shutil.rmtree(new, ignore_errors=True)
+        raise InstallError("The new version couldn't be unpacked (%s). The server is as it was." % e)
+    placed, kept = [], []
+    try:
+        for root, _dirs, files in os.walk(new):
+            for f in files:
+                src = os.path.join(root, f)
+                rel = os.path.relpath(src, new)
+                dst = os.path.join(d, rel)
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                if os.path.exists(dst):
+                    keep = os.path.join(old, rel)
+                    os.makedirs(os.path.dirname(keep), exist_ok=True)
+                    os.replace(dst, keep)
+                    kept.append((keep, dst))
+                os.replace(src, dst)
+                placed.append(dst)
+    except Exception as e:
+        kept_dst = {dst for _k, dst in kept}
+        for dst in placed:
+            if dst not in kept_dst:
+                try:
+                    os.remove(dst)
+                except OSError:
+                    pass
+        for keep, dst in reversed(kept):
+            try:
+                os.replace(keep, dst)
+            except OSError:
+                pass
+        raise InstallError("A file couldn't be replaced (%s) - is the server still running, or an antivirus "
+                           "scan holding it? The old version was put back." % e)
+    finally:
+        shutil.rmtree(new, ignore_errors=True)
+    shutil.rmtree(old, ignore_errors=True)
+
+
 def install_vintage_story(srv: dict, version: Optional[str] = None, channel: str = "stable",
                           progress: Optional[Progress] = None) -> dict:
     d = srv.get("directory") or ""
@@ -283,7 +334,10 @@ def install_vintage_story(srv: dict, version: Optional[str] = None, channel: str
     download(rel["url"], tmp, progress=progress, md5=rel.get("md5"), what="Vintage Story " + rel["version"])
     try:
         # serverconfig.json etc. live in the data folder; never overwrite anything there
-        unpack_zip_file(tmp, d, progress=progress, what="Vintage Story")
+        if os.path.isfile(os.path.join(d, "VintagestoryServer.exe")):
+            _swap_in(tmp, d, progress)           # an update: the running version stays whole until the end
+        else:
+            unpack_zip_file(tmp, d, progress=progress, what="Vintage Story")
     finally:
         _rm(tmp)
     exe = os.path.join(d, "VintagestoryServer.exe")

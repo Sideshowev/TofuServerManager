@@ -256,6 +256,20 @@ class BotTests(unittest.TestCase):
         self.assertEqual(old.purges, 2)                                      # the old copy went
         self.assertEqual(json.loads((self.tmp / "discord_panel.json").read_text())["channel"], 88)
 
+    def test_a_deleted_panel_channel_is_said_once_not_retried(self):
+        ch = FakeChannel()
+        import discord
+
+        async def gone(*a, **k):
+            raise discord.NotFound("Unknown Channel")
+        ch.send = gone
+        client = types.SimpleNamespace(user="bot")
+        self.run_(self.bot._build_control_panel(client, ch, self.mgr))
+        self.assertTrue(self.bot._panel_broken)
+        self.run_(self.bot._build_control_panel(client, ch, self.mgr))
+        self.assertEqual(len([l for l in self.logs if "can't post the control panel" in l]), 1)
+        self.assertEqual(self.bot._grid_messages, {})
+
     def test_a_panel_from_an_older_version_is_put_up_again_once(self):
         ch = FakeChannel()
         client = types.SimpleNamespace(user="bot")

@@ -47,13 +47,27 @@ def _ever_counted(mgr, sid) -> bool:
         return False
 
 
-def _wait_for_empty(mgr, sid, name, cfg, log, wait) -> bool:
+def _group_count(mgr, sids):
+    """Players on all of these servers: None when one that runs can't say."""
+    total = 0
+    for x in sids:
+        n = _count(mgr, x)
+        if n is None:
+            return None
+        total += n
+    return total
+
+
+def _wait_for_empty(mgr, sid, name, cfg, log, wait, group=None) -> bool:
+    """group: every server the task touches (an update stops every map of an ARK install, so all of
+    them have to be empty, not just the map the task is on)."""
     if not cfg.get("skip_if_players"):
         return True
+    sids = list(group or [sid])
     limit = time.time() + float(cfg.get("postpone_minutes", 120) or 0) * 60
     while True:
-        online = _count(mgr, sid)
-        if online is None and not _ever_counted(mgr, sid):
+        online = _group_count(mgr, sids)
+        if online is None and not any(_ever_counted(mgr, x) for x in sids):
             log(f"[INFO] {name}: this server doesn't report its players, so the task runs without waiting")
             return True
         if online == 0:
@@ -186,10 +200,16 @@ def run_task(mgr, api, sid: str, cfg: dict, log: Callable[[str], None] = print, 
                 return {"ran": True, "note": "Changed %d setting(s) and restarted." % r["saved"]}
             return {"ran": True, "note": "Changed %d setting(s); they're used from the next start." % r["saved"]}
         if kind == "update":
-            if not _wait_for_empty(mgr, sid, name, cfg, log, wait):
+            try:
+                group = mgr.update_group(sid)
+            except Exception:
+                group = [sid]
+            if not _wait_for_empty(mgr, sid, name, cfg, log, wait, group=group):
                 return {"ran": False, "note": "Players stayed online, so it was skipped this time."}
-            resp = api.process("server.update", {"server_id": sid, "warn_minutes": cfg.get("warn_minutes") or []},
-                               user_id=user)
+            params = {"server_id": sid, "warn_minutes": cfg.get("warn_minutes") or []}
+            if cfg.get("skip_if_players"):
+                params["skip_if_players"] = True       # someone joined a map in the meantime: not now
+            resp = api.process("server.update", params, user_id=user)
             if not resp.success:
                 log(f"[ERROR] scheduled update {name}: {resp.error}")
                 if alerts:

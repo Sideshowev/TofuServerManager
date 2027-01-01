@@ -832,7 +832,9 @@ def _build_ark_view(cid, maps):
 async def _ark_maps(mgr, cid):
     """(the cluster's maps as statuses, every status)."""
     statuses = await asyncio.to_thread(mgr.get_all_statuses)
-    return [s for s in statuses if ((mgr.get_server(s["id"]) or {}).get("clusterId") or None) == cid], statuses
+    # only the maps shown on Discord: Start ARK also started maps hidden from it
+    return [s for s in _visible(mgr, statuses)
+            if ((mgr.get_server(s["id"]) or {}).get("clusterId") or None) == cid], statuses
 
 
 async def _ark_start(interaction, cid):
@@ -857,7 +859,8 @@ async def _ark_start(interaction, cid):
     _cooldown.hit(user.id)
     try:
         from core import ark_cluster
-        res = await asyncio.to_thread(ark_cluster.power, _local_manager(), maps[0]["id"], "start", _who(user))
+        res = await asyncio.to_thread(ark_cluster.power, _local_manager(), maps[0]["id"], "start", _who(user),
+                                     only=[m["id"] for m in maps])
     except Exception as e:
         return "❌ Couldn't start the ARK maps: %s" % e
     n = int(res.get("maps") or 0)
@@ -880,7 +883,8 @@ async def _ark_stop(interaction, cid):
         return "No ARK map is running."
     try:
         from core import ark_cluster
-        res = await asyncio.to_thread(ark_cluster.power, _local_manager(), maps[0]["id"], "stop", _who(user))
+        res = await asyncio.to_thread(ark_cluster.power, _local_manager(), maps[0]["id"], "stop", _who(user),
+                                     only=[m["id"] for m in maps])
     except Exception as e:
         return "❌ Couldn't stop the ARK maps: %s" % e
     n = int(res.get("maps") or 0)
@@ -1067,11 +1071,13 @@ async def _reuse_panel(channel, mgr, statuses) -> bool:
 
 
 _panel_channel = None        # where the panel is now (/tofu-setup can move it)
+_panel_broken = None         # why the panel can't be posted (its channel deleted, no permission there)
 
 
 async def _build_control_panel(client, channel, mgr):
-    global _header_msg_id, _panel_channel
+    global _header_msg_id, _panel_channel, _panel_broken
     old, _panel_channel = _panel_channel, channel
+    was_broken, _panel_broken = _panel_broken, None
     if old is not None and getattr(old, "id", None) != getattr(channel, "id", None):
         try:
             await _purge_own_messages(old, client)          # the moved panel's old copy goes
@@ -1089,6 +1095,19 @@ async def _build_control_panel(client, channel, mgr):
     except Exception as e:
         print("[WARN] could not post the status embed: " + str(e))
         _header_msg_id = None
+        gone = tuple(c for c in (getattr(discord, "NotFound", None), getattr(discord, "Forbidden", None))
+                     if isinstance(c, type))
+        if gone and isinstance(e, gone):
+            # the channel is gone or the bot may not post there: trying again every 20 s only fills the
+            # log. Say it once; /tofu-setup channel puts the panel up again.
+            _panel_broken = str(e) or type(e).__name__
+            if not was_broken:
+                try:
+                    await _send_log(client, "⚠ I can't post the control panel in #%s any more (%s). Pick its "
+                                            "channel again with /tofu-setup." % (channel, _panel_broken))
+                except Exception:
+                    pass
+            return
     for part in _panel_parts(mgr, statuses):
         try:
             msg = await channel.send(content=part["label"], view=_part_view(part))
@@ -1135,7 +1154,7 @@ async def _keep_fresh(client, channel, mgr):
             key = tuple((s["id"], s.get("name"), s.get("state"), bool(s.get("isRunning")), s.get("playerCount"),
                          tuple(sorted(p.get("name") or "" for p in s.get("players") or [])),
                          bool(s.get("updateAvailable"))) for s in statuses)
-            if key == last:
+            if key == last or _panel_broken:
                 continue
             shown = [i for ids in _grid_messages.values() for i in ids]
             if last is not None and shown != [s["id"] for p in _panel_parts(mgr, statuses) for s in p["servers"]]:

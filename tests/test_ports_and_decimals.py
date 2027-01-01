@@ -47,6 +47,17 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class PickedPortTests(unittest.TestCase):
+    def test_a_port_picked_inside_another_servers_block_is_refused(self):
+        m = engine(make_env([{"id": "a", "name": "VH", "appId": "896660", "launchArgs": "-port 2456"},
+                             {"id": "b", "name": "VH2", "appId": "896660", "launchArgs": "-port 2470"}])).manager
+        with self.assertRaisesRegex(ValueError, "2457 is already used by VH"):
+            port_plan.apply(m, "b", wanted={"game": 2457}, check_os=False)
+        self.assertIn("-port 2470", m.get_server("b")["launchArgs"])
+        port_plan.apply(m, "b", wanted={"game": 2480}, check_os=False)
+        self.assertIn("-port 2480", m.get_server("b")["launchArgs"])
+
+
 class SharedFileTests(unittest.TestCase):
     def test_two_servers_reading_one_settings_file_are_not_moved_through_it(self):
         m = engine(make_env([{"id": "a", "name": "Pal1", "appId": "2394010", "launchArgs": "-port=8211", "_dir": "pal"},

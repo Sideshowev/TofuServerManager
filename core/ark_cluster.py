@@ -650,7 +650,7 @@ def power_text(pw: dict) -> str:
 
 
 def power(mgr, server_id: str, op: str, user: str = "system", background: bool = True,
-          wait_ready: float = 900.0, poll: float = 10.0, warn_minutes=None) -> dict:
+          wait_ready: float = 900.0, poll: float = 10.0, warn_minutes=None, only=None) -> dict:
     """Start, stop or restart every map of the cluster.
 
     start   - starts stopped maps one at a time, each once the last can be joined, so the PC isn't
@@ -667,6 +667,8 @@ def power(mgr, server_id: str, op: str, user: str = "system", background: bool =
         raise ValueError("The cluster is already being %s - wait for that to finish" % {
             "start": "started", "stop": "stopped", "restart": "restarted"}[POWER[key]["op"]])
     members = sc["members"]
+    if only is not None:               # e.g. Discord's Start ARK: only the maps shown on Discord
+        members = [s for s in members if s["id"] in set(only)]
     if op == "start":
         todo = [s for s in members if not mgr.is_running(s["id"])]
     else:

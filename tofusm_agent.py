@@ -626,16 +626,27 @@ class TofuSMAgent:
 
         def go():
             rebooting = False
+            done = threading.Event()
+
+            def hold():
+                # no new starts (Discord, schedules) while servers stop, back up, update and Windows
+                # restarts - for as long as that takes (big ARK backups and updates ran past the one
+                # hour this used to be), and at most an hour after the last step. Once the nightly run
+                # starts servers again it sets 0, and that stays.
+                while not done.wait(300):
+                    if self.mgr.maintenance_until:
+                        self.mgr.maintenance_until = time.time() + 3600
+            self.mgr.maintenance_until = time.time() + 3600
+            threading.Thread(target=hold, daemon=True, name="nightly-hold").start()
             try:
                 agent_log("[NIGHTLY] starting the nightly restart")
-                # no new starts (Discord, schedules) while servers stop and Windows restarts
-                self.mgr.maintenance_until = time.time() + 3600
                 res = nightly.run(self.mgr, tracker=self.tracker, notify=self._notify, log=agent_log,
                                   start=self._safe_start_now)
                 rebooting = bool(res.get("rebooted"))
             except Exception as e:
                 agent_log(f"[ERROR] nightly restart: {e}")
             finally:
+                done.set()
                 if not rebooting:
                     self.mgr.maintenance_until = 0
                 self._nightly_running = False
@@ -752,12 +763,19 @@ class TofuSMAgent:
                 continue
             if any(self.mgr._states.get(g) in ("updating", "stopping", "starting", "restarting") for g in group):
                 continue
+            from core import update_backoff
+            if any(update_backoff.waiting(self.mgr._read_registry(g) or {}) for g in group):
+                continue   # failed a little while ago: tried again later, not every half hour
             done_groups.add(group)
             agent_log(f"[INFO] {srv.get('name')}: game update available and nobody is online - updating")
-            resp = self.engine.api.process("server.update", {"server_id": sid}, user_id="auto-update")
+            resp = self.engine.api.process("server.update", {"server_id": sid, "skip_if_players": True},
+                                           user_id="auto-update")
             if not resp.success:
-                agent_log(f"[ERROR] auto-update {srv.get('name')}: {resp.error}")
+                update_backoff.failed(self.mgr, group)
+                agent_log(f"[ERROR] auto-update {srv.get('name')}: {resp.error} - trying again in a few hours")
                 self.alerts.on_event("update_failed", sid, {"name": srv.get("name"), "error": resp.error})
+            else:
+                update_backoff.worked(self.mgr, group)
 
     # -- metrics -----------------------------------------------------------------
     def _metrics_loop(self):

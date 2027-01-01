@@ -504,8 +504,32 @@ def plan(mgr, srv: dict, taken: Optional[set] = None, check_os: bool = True,
     return out
 
 
+def _check_picked(mgr, srv: dict, before: dict, target: dict, wanted: dict) -> None:
+    """A port picked by hand (Ports > Change, the server's Game port) must not land inside another
+    server's ports, or on this server's own other ports: a Valheim server put on 2457 sits inside
+    another one's 2456-2458 and neither can start."""
+    def block(role, port):
+        span = (before.get(role) or {}).get("span") or 1
+        return set(range(int(port), int(port) + int(span)))
+    others = usage(mgr, exclude=srv.get("id"))
+    for role in wanted:
+        if role not in target:
+            continue
+        mine = block(role, target[role])
+        for p in sorted(mine):
+            users = [u for u in others.get(p, []) if u["id"] != srv.get("id")]
+            if users:
+                raise ValueError("Port %d is already used by %s (%s) - pick another one, or use Fix automatically."
+                                 % (p, users[0]["name"], users[0]["role"]))
+        for other, port in target.items():
+            if other != role and mine & block(other, port):
+                label = (before.get(other) or {}).get("label") or other
+                raise ValueError("Port %d would overlap this server's own %s port %d - pick another one."
+                                 % (target[role], label, port))
+
+
 def apply(mgr, server_id: str, wanted: Optional[dict] = None, user: str = "system",
-          check_os: bool = True) -> dict:
+          check_os: bool = True, picked: bool = True) -> dict:
     """Give a server free ports and write them into the game's settings.
 
     Returns {"ports": {role: port}, "written": [labels], "pending": [labels],
@@ -523,6 +547,8 @@ def apply(mgr, server_id: str, wanted: Optional[dict] = None, user: str = "syste
     sp = {r["role"]: r for r in (spec(srv) or [])}
     before = {r["role"]: r for r in rows(mgr, srv)}
     target = plan(mgr, srv, check_os=check_os, wanted=wanted)
+    if wanted and picked:      # fix_all's own plan has already been kept clear of the others
+        _check_picked(mgr, srv, before, target, wanted)
     written, pending_l, errors = [], [], []
     pending = dict(srv.get("portsPending") or {})
     for role, port in target.items():
@@ -735,7 +761,7 @@ def fix_all(mgr, user: str = "system", check_os: bool = True) -> dict:
     for s in movers:
         try:
             target = plan(mgr, s, taken=taken - own[s["id"]], check_os=check_os)
-            res = apply(mgr, s["id"], wanted=target, user=user, check_os=check_os)
+            res = apply(mgr, s["id"], wanted=target, user=user, check_os=check_os, picked=False)
             moved.append({"id": s["id"], "name": s.get("name"), "ports": res["ports"],
                           "pending": res["pending"], "errors": res["errors"]})
             fresh = mgr.get_server(s["id"]) or s

@@ -83,5 +83,15 @@ class ArkModReviewTests(unittest.TestCase):
         self.assertIn("XPMultiplier=3", text)
 
 
+class OnlyShownMapsTests(unittest.TestCase):
+    def test_power_can_be_held_to_some_maps(self):
+        _e, m, ids, inst = cluster()
+        started = []
+        m.start_server = lambda sid, user="system", **k: started.append(sid) or {"status": "started"}
+        m.is_running = lambda sid: False
+        res = ark_cluster.power(m, ids[0], "start", background=False, wait_ready=0, poll=0, only=[ids[0], ids[2]])
+        self.assertEqual(sorted(started), sorted([ids[0], ids[2]]), res)
+
+
 if __name__ == "__main__":
     unittest.main()

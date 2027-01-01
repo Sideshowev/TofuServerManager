@@ -203,6 +203,23 @@ def _owner_pid_alive(rec: dict) -> bool:
         return True
 
 
+_STEAM_SUCCESS = re.compile(r"Success! App '(\d+)' (?:fully installed|already up to date)", re.I)
+_STEAM_ERROR = re.compile(r"^\s*ERROR!", re.I | re.M)
+
+
+def steamcmd_ok(code, log_tail: str, app_id=None) -> bool:
+    """Did a SteamCMD app_update work? Its own words decide, not its exit code: on Windows it often
+    ends with code 7 after "Success! App '294420' fully installed", and it can end with 0 after
+    "Error! App '294420' state is 0x602 after update job"."""
+    text = log_tail or ""
+    hits = [m.group(1) for m in _STEAM_SUCCESS.finditer(text)]
+    if hits and (app_id is None or str(app_id) in hits):
+        return True
+    if _STEAM_ERROR.search(text):
+        return False
+    return code == 0
+
+
 class ServerProcess:
     """A server process owned (proc) or adopted (pid only) by this instance."""
 
@@ -2112,6 +2129,8 @@ class ServerManager:
             grace = srv_def.get("stopTimeout")
         if grace is None:
             grace = plugin.stop_timeout(srv_def) if plugin else 30
+        if not sent and timeout is None:
+            sent = self._stop_once_loaded(server_id, srv_def, info, float(grace))
         grace = float(grace) if sent else min(5.0, float(grace))
 
         exited = info.wait(timeout=grace)
@@ -2178,6 +2197,33 @@ class ServerManager:
             with self._lock:
                 self._console_stops[server_id] = time.time()
             return True
+        return False
+
+    def _stop_once_loaded(self, server_id: str, srv_def: dict, info, wait: float) -> bool:
+        """A game whose stop command goes over its console (7 Days to Die's telnet, RCON) can't take it
+        while it is still loading or making its world - the console opens once the world is up. Stopping
+        then was a hard kill after 5 seconds, halfway through writing the world. Wait up to the game's
+        stop time for it to finish loading, then send the save-and-quit. True when that went out."""
+        try:
+            from core import ready
+            if not ready.expects_ready(srv_def) or not info.is_alive:
+                return False
+            rec = self._read_registry(server_id) or {}
+            if ready.is_ready(rec, info.start_time):
+                return False              # it was up: the console just didn't answer, as before
+            print(f"[INFO] '{srv_def.get('name', server_id)}' is still loading its world - waiting for it "
+                  f"before saving and stopping (up to {wait:.0f}s)")
+            deadline = time.time() + wait
+            while time.time() < deadline and info.is_alive:
+                time.sleep(5)
+                try:
+                    ready.note(self, server_id, False)
+                except Exception:
+                    pass
+                if ready.is_ready(self._read_registry(server_id) or {}, info.start_time):
+                    return self._request_graceful_stop(srv_def, info)
+        except Exception as e:
+            print(f"[WARN] waiting for the world to load before stopping: {e}")
         return False
 
     def _request_graceful_stop(self, srv_def: dict, info) -> bool:
@@ -2960,20 +3006,21 @@ class ServerManager:
         try:
             prime_log = steamcmd_dir / "prime.log"
             with open(prime_log, "wb") as f:
-                subprocess.run(
+                done = subprocess.run(
                     [steamcmd, "+quit"],
                     stdout=f,
                     stderr=subprocess.STDOUT,
                     timeout=self.STEAMCMD_PRIME_WAIT,
                     creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
                 )
-            finished = True
+            finished = getattr(done, "returncode", 0) == 0
         except Exception as e:
             # Best-effort; the real install call will still attempt it.
             print(f"[WARN] SteamCMD warm-up: {e}")
         # Only remember the warm-up when it got through (or SteamCMD's own files are there
         # now): one cut short on a slow connection is tried again next time instead of
         # leaving a half-updated SteamCMD that breaks every install.
+        # (a warm-up that ended with an error - no connection, a proxy - isn't marked done either)
         if not (finished or self._steamcmd_updated(steamcmd_dir)):
             return
         try:
@@ -3355,10 +3402,13 @@ class ServerManager:
             self._check_install_room(app_id, directory, branch)
         proc = self._steamcmd_run(["+force_install_dir", directory], post, requires_account,
                                   log_path=log_path, secret_args=secret)
+
+        def good():
+            return steamcmd_ok(proc.returncode, tail(), app_id)
         # A fresh SteamCMD often fails the first install with "Missing configuration"
         # until it has fetched the game's details - fetching them and retrying fixes it.
         for attempt in range(2):
-            if proc.returncode == 0 or "missing configuration" not in tail().lower():
+            if good() or "missing configuration" not in tail().lower():
                 break
             print(f"[INFO] SteamCMD: 'Missing configuration' for {app_id} - refreshing app info and retrying")
             time.sleep(3)
@@ -3369,7 +3419,7 @@ class ServerManager:
         from core import steamcmd_errors
         waits = self.STEAMCMD_RETRY_WAITS
         tries = 0
-        while proc.returncode != 0 and tries < len(waits):
+        while not good() and tries < len(waits):
             if not steamcmd_errors.classify(tail(), proc.returncode, directory)["retry"]:
                 break
             print(f"[INFO] SteamCMD: download of {app_id} was interrupted - trying again in {waits[tries]}s")
@@ -3378,7 +3428,7 @@ class ServerManager:
             proc = self._steamcmd_run(["+force_install_dir", directory], post, requires_account,
                                       log_path=log_path, secret_args=secret)
         self._update_cache.pop(str(app_id) + "|branches", None)
-        if proc.returncode != 0:
+        if not good():
             full_output = tail()
             hint = self.STEAMCMD_ERROR_HINTS.get(proc.returncode, "Unknown SteamCMD error.")
             found = steamcmd_errors.classify(full_output, proc.returncode, directory)
@@ -3625,6 +3675,11 @@ class ServerManager:
             return {"status": "skipped", "reason": "players online"}
         if running:
             self.warn_players(running, "updating", warn_minutes)
+        idle = [sid for sid in group if sid not in running]
+        for sid in idle:
+            # stopped servers of the same install too: a start from Discord, the web or a schedule while
+            # SteamCMD writes the folder ran the game on half-updated files
+            self._set_state(sid, "updating", pid=None)
         threads = [threading.Thread(target=self.stop_server, args=(sid, user), daemon=True)
                    for sid in running]
         for t in threads:
@@ -3641,7 +3696,13 @@ class ServerManager:
                                                                        str(inst.get("appId") or app_id))
             except Exception:
                 before[inst.get("directory")] = None
-        saved, backup_problems = self._backup_before_update(group, before)
+        try:
+            saved, backup_problems = self._backup_before_update(group, before)
+        except BaseException:
+            for sid in idle:
+                self._set_state(sid, "stopped", pid=None)
+                self._states.pop(sid, None)
+            raise
         try:
             for inst in installs:
                 self._steamcmd_app_update(str(inst.get("appId") or app_id), inst.get("directory"),
@@ -3659,6 +3720,9 @@ class ServerManager:
                                      updated_at=time.time(), updated_from=before.get(d),
                                      updated_to=builds.get(d), update_backup=saved.get(sid))
         finally:
+            for sid in idle:
+                self._set_state(sid, "stopped", pid=None)
+                self._states.pop(sid, None)
             for sid in running:
                 self._states.pop(sid, None)
                 try:
@@ -3718,6 +3782,9 @@ class ServerManager:
             return {"status": "skipped", "reason": "players online"}
         if running:
             self.warn_players(running, "updating", warn_minutes)
+        idle = [sid for sid in group if sid not in running]
+        for sid in idle:                  # no start of a stopped one while the files are replaced
+            self._set_state(sid, "updating", pid=None)
         for sid in running:
             self.stop_server(sid, user)
         for sid in running:
@@ -3732,6 +3799,9 @@ class ServerManager:
                                      updated_at=time.time(), updated_from=info.get("installed"),
                                      updated_to=res.get("version"), update_backup=saved.get(sid))
         finally:
+            for sid in idle:
+                self._set_state(sid, "stopped", pid=None)
+                self._states.pop(sid, None)
             for sid in running:
                 self._states.pop(sid, None)
                 try:

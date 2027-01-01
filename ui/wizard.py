@@ -296,6 +296,11 @@ class AddServerWizard(ctk.CTkToplevel):
         if not self.base_var.get().strip():
             self.err_lbl.configure(text="Choose a folder.")
             return
+        if not os.path.isabs(os.path.expanduser(self.base_var.get().strip())):
+            # a relative folder was resolved against wherever Tofu happened to start, so the Watchdog
+            # started at boot looked somewhere else for the game
+            self.err_lbl.configure(text="Use a full folder path (like D:\\GameServers).")
+            return
         try:
             port = new_server.check_port(self.port_var.get())
         except ValueError as e:

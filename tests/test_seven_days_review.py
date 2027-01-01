@@ -45,6 +45,23 @@ class SevenDaysReviewTests(unittest.TestCase):
         self.assertTrue(self.m._is_quit_command(srv, "shutdown"))
         self.assertFalse(self.m._note_console_stop("sd", srv, "saveworld"))
 
+    def test_a_stop_while_the_world_loads_waits_for_it_then_saves(self):
+        from unittest import mock
+        info = type("P", (), {"start_time": time.time() - 30, "is_alive": True, "proc": object()})()
+        sent, polls = [], []
+        srv = self.m.get_server("sd")
+
+        def note(mgr, sid, answered):          # the game prints StartGame done on the third look
+            polls.append(1)
+            if len(polls) == 3:
+                self.m._write_registry("sd", ready_at=time.time(), ready_known=True)
+        with mock.patch("core.ready.note", note), mock.patch.object(time, "sleep", lambda s: None), \
+                mock.patch.object(self.m, "_request_graceful_stop", lambda s, i: sent.append(1) or True):
+            self.assertTrue(self.m._stop_once_loaded("sd", srv, info, 120))
+        self.assertEqual((len(polls), len(sent)), (3, 1))
+        self.m._write_registry("sd", ready_at=info.start_time + 5)      # it was up already: no waiting
+        self.assertFalse(self.m._stop_once_loaded("sd", srv, info, 120))
+
     def test_commented_settings_are_not_settings(self):
         from core import save_places, config_forms, quick_settings
         with unittest.mock.patch.object(save_places, "appdata", lambda: "/appdata"):
