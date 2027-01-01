@@ -1432,7 +1432,53 @@ def _terraria(srv) -> bool:
         "terrariaserver.exe", "terrariaserver", "tshock.server.exe", "tmodloaderserver.exe", "start-tmodloaderserver.bat")
 
 
+# A setting the game takes from a file and from a launch option, where the launch option wins:
+# when the option is on the line, Quick Settings shows and changes that one too, so the two never
+# disagree (Satisfactory's Startup form and Palworld's -players= against their settings files).
+LINE_WINS = {
+    ("1690800", "MaxPlayers"): "-ini:Game:[/Script/Engine.GameSession]:MaxPlayers",
+    ("2394010", "ServerPlayerMaxNum"): "-players",
+}
+
+
+def _line_wins(srv, where):
+    flag = LINE_WINS.get((str(srv.get("appId") or ""), str(where[-1])))
+    if not flag:
+        return None
+    from core import launch_catalog as _lc
+    if _lc.read(srv.get("launchArgs") or "", ("arg", flag, "=")) in (None, ""):
+        return None
+    return flag
+
+
 def read_value(srv, where):
+    flag = _line_wins(srv, where)
+    if flag:
+        from core import launch_catalog as _lc
+        return _lc.read(srv.get("launchArgs") or "", ("arg", flag, "="))
+    return _read_value(srv, where)
+
+
+def write_value(srv, where, value, typ):
+    flag = _line_wins(srv, where)
+    try:
+        out = _write_value(srv, where, value, typ)
+    except FileNotFoundError:
+        if not flag or str(value) == "":
+            raise
+        from core import launch_catalog as _lc      # the file comes later; the option that counts is set now
+        return ("args", _lc.write(srv.get("launchArgs") or "", ("arg", flag, "="), str(value)))
+    if flag and str(value) != "":
+        from core import launch_catalog as _lc
+        base = out[1] if out and out[0] == "args" else (srv.get("_also_args") or srv.get("launchArgs") or "")
+        new = _lc.write(base, ("arg", flag, "="), str(value))
+        if out and out[0] == "args":
+            return ("args", new)
+        srv["_also_args"] = new
+    return out
+
+
+def _read_value(srv, where):
     where = _where(srv, where)
     kind = where[0]
     args = srv.get("launchArgs") or ""
@@ -1539,7 +1585,7 @@ def read_value(srv, where):
     return None
 
 
-def write_value(srv, where, value, typ):
+def _write_value(srv, where, value, typ):
     where = _where(srv, where)
     kind = where[0]
     args = srv.get("launchArgs") or ""
