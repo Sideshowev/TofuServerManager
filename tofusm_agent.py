@@ -661,6 +661,12 @@ class TofuSMAgent:
             self.mgr.start_server(sid, user="smart-boot")
         except Exception as e:
             agent_log(f"[ERROR] auto-start {sid}: {e}")
+            if self.alerts:
+                try:
+                    server_name = (self.mgr.get_server(sid) or {}).get("name") or sid
+                    self.alerts.on_event("start_failed", sid, {"name": server_name, "error": str(e), "when": "boot"})
+                except Exception as err:
+                    agent_log(f"[WARN] alert for {sid}: {err}")
 
     # -- schedules -------------------------------------------------------------
     def _schedule_loop(self):

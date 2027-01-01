@@ -36,7 +36,7 @@ EVENT_LABELS = {
     "crash": "A server crashed",
     "gave_up": "A server keeps crashing (auto-restart gave up)",
     "frozen": "A server stopped responding (still running but frozen)",
-    "start_failed": "A restart couldn't start the server again",
+    "start_failed": "A server couldn't restart, or start by itself",
     "update_failed": "A game update failed",
     "backup_failed": "A backup failed",
     "ram": "RAM is running high",
@@ -239,9 +239,11 @@ class AlertCenter:
                    "Start it again from Tofu once it's fixed."
             self.notify("gave_up", server_id, f"\U0001F6D1 {name} keeps crashing", text)
         elif event == "start_failed":
+            first = {"schedule": "Its scheduled start didn't work: ",
+                     "boot": "It should have started by itself, but it couldn't: "}.get(
+                info.get("when"), "Tofu stopped it to restart it, but it couldn't start again: ")
             self.notify("start_failed", server_id, f"\U0001F6D1 {name} is down",
-                        "Tofu stopped it to restart it, but it couldn't start again: "
-                        f"{str(info.get('error') or '')[:1200]}\nStart it from Tofu once that's fixed.")
+                        first + f"{str(info.get('error') or '')[:1200]}\nStart it from Tofu once that's fixed.")
         elif event == "update_failed":
             self.notify("update_failed", server_id, f"⚠️ Update failed: {name}",
                         str(info.get("error") or "")[:1500], level="warn")

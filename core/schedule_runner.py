@@ -225,6 +225,8 @@ def run_task(mgr, api, sid: str, cfg: dict, log: Callable[[str], None] = print, 
             alerts.backup_failed(sid, str(e))
         elif alerts and kind == "update":
             alerts.on_event("update_failed", sid, {"name": name, "error": str(e)})
+        elif alerts and kind == "start":
+            alerts.on_event("start_failed", sid, {"name": name, "error": str(e), "when": "schedule"})
         return {"ran": False, "note": "Failed: %s" % e}
     finally:
         lock.release()
