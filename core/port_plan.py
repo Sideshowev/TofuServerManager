@@ -408,8 +408,10 @@ def _ports_of(row) -> range:
     return range(int(row["port"]), int(row["port"]) + max(1, int(row.get("span") or 1)))
 
 
-def usage(mgr, exclude: Optional[str] = None, only_running: bool = False) -> Dict[int, List[dict]]:
-    """{port: [{"id", "name", "role"}]} for every server (except ``exclude``)."""
+def usage(mgr, exclude: Optional[str] = None, only_running: bool = False,
+          with_off: bool = False) -> Dict[int, List[dict]]:
+    """{port: [{"id", "name", "role"}]} for every server (except ``exclude``).
+    ``with_off`` also counts RCON ports that are switched off for now."""
     out: Dict[int, List[dict]] = {}
     for s in mgr.load_servers():
         if not s.get("id") or s["id"] == exclude:
@@ -417,7 +419,7 @@ def usage(mgr, exclude: Optional[str] = None, only_running: bool = False) -> Dic
         if only_running and not mgr.is_running(s["id"]):
             continue
         for row in rows(mgr, s):
-            if _switched_off(s, row):
+            if not with_off and _switched_off(s, row):
                 continue
             for p in _ports_of(row):
                 out.setdefault(p, []).append({"id": s["id"], "name": s.get("name") or s["id"],
@@ -542,8 +544,9 @@ def _check_picked(mgr, srv: dict, before: dict, target: dict, wanted: dict) -> N
 
 
 def apply(mgr, server_id: str, wanted: Optional[dict] = None, user: str = "system",
-          check_os: bool = True, picked: bool = True) -> dict:
-    """Give a server free ports and write them into the game's settings.
+          check_os: bool = True, picked: bool = True, avoid_off: bool = False) -> dict:
+    """Give a server free ports and write them into the game's settings. ``avoid_off`` (a new server)
+    also keeps clear of RCON ports that other servers have but don't use yet.
 
     Returns {"ports": {role: port}, "written": [labels], "pending": [labels],
     "errors": [text], "changed": bool}."""
@@ -559,7 +562,8 @@ def apply(mgr, server_id: str, wanted: Optional[dict] = None, user: str = "syste
                 raise ValueError("Ports must be between %d and %d" % (LOW, HIGH))
     sp = {r["role"]: r for r in (spec(srv) or [])}
     before = {r["role"]: r for r in rows(mgr, srv)}
-    target = plan(mgr, srv, check_os=check_os, wanted=wanted)
+    taken = set(usage(mgr, exclude=server_id, with_off=True)) if avoid_off else None
+    target = plan(mgr, srv, taken=taken, check_os=check_os, wanted=wanted)
     if wanted and picked:      # fix_all's own plan has already been kept clear of the others
         _check_picked(mgr, srv, before, target, wanted)
     written, pending_l, errors = [], [], []
@@ -639,11 +643,23 @@ def set_game_port(mgr, server_id: str, port: int, user: str = "system") -> Optio
 
 
 def setup_new(mgr, server_id: str, pinned_game: Optional[int] = None) -> Optional[dict]:
-    """Right after a server is added: move it off ports other servers already use."""
+    """Right after a server is added: move it off ports other servers already use. A port typed by
+    hand that is taken is swapped for a free one, and "moved" in the result says so."""
     try:
         srv = mgr.get_server(server_id) or {}
         wanted = {"game": pinned_game} if pinned_game and spec(srv) else None
-        return apply(mgr, server_id, wanted=wanted, user="system")
+        try:
+            return apply(mgr, server_id, wanted=wanted, user="system", avoid_off=True)
+        except ValueError as e:
+            if not wanted:
+                raise
+            reason = str(e).split(" - ", 1)[0]
+        result = apply(mgr, server_id, user="system", avoid_off=True)
+        port = result["ports"].get("game")
+        if port and port != pinned_game:
+            result["moved"] = "Port %d couldn't be used, so this server got port %d instead. (%s)" % (
+                pinned_game, port, reason)
+        return result
     except Exception as e:
         print("[WARN] port plan for new server skipped: %s" % e)
         return None

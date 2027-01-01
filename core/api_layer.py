@@ -1208,7 +1208,7 @@ class ApiLayer:
         self.mgr.save_servers(servers)
         self.mgr._audit("server_add", entry["id"], user=params.get("user", "api"), game=game)
         from core import port_plan
-        port_plan.setup_new(self.mgr, entry["id"], pinned_game=port)
+        ports = port_plan.setup_new(self.mgr, entry["id"], pinned_game=port) or {}
         if first:
             try:
                 from core import first_settings
@@ -1221,6 +1221,8 @@ class ApiLayer:
             warnings = check(self.mgr, saved, fresh=True)
         except Exception:
             warnings = []
+        if ports.get("moved"):
+            warnings.insert(0, {"level": "warning", "title": "The port was changed", "fix": ports["moved"]})
         return {"server": redact(saved), "warnings": warnings}
 
     def _handle_install(self, params):

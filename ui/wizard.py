@@ -455,9 +455,12 @@ class AddServerWizard(ctk.CTkToplevel):
         servers.append(entry)
         self.mgr.save_servers(servers)
         self.server_id = entry["id"]
+        moved = ""
         try:
             from core import port_plan
-            port_plan.setup_new(self.mgr, entry["id"], pinned_game=int(entry["port"]) if entry.get("port") else None)
+            ports = port_plan.setup_new(self.mgr, entry["id"],
+                                        pinned_game=int(entry["port"]) if entry.get("port") else None) or {}
+            moved = ports.get("moved") or ""
             entry = self.mgr.get_server(entry["id"]) or entry
         except Exception:
             pass
@@ -469,6 +472,8 @@ class AddServerWizard(ctk.CTkToplevel):
             except Exception as e:
                 print("[WARN] first settings: %s" % e)
         self.app.refresh_servers()
+        if moved:
+            self.app.show_info("The port was changed", moved, parent=self)
         return entry
 
     def _create_only(self):
