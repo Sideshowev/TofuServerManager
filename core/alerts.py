@@ -44,7 +44,8 @@ EVENT_LABELS = {
     "ram": "RAM is running high",
     "disk": "Disk space is low",
 }
-COOLDOWN = {"crash": 600, "gave_up": 60, "start_failed": 300, "stop_failed": 3600, "frozen": 3600, "update_failed": 1800, "backup_failed": 3600,
+COOLDOWN = {"crash": 600, "gave_up": 60, "start_failed": 300, "stop_failed": 3600, "frozen": 3600,
+            "update_failed": 1800, "backup_failed": 3600,
             "ram": 3600, "disk": 6 * 3600, "test": 0}
 RETRY_AFTER_FAILURE = 60      # seconds before an alert that reached nobody may be sent again
 # an alert that reached nobody (no internet yet after a power cut) is kept and tried again after these waits
@@ -324,6 +325,25 @@ class AlertCenter:
                     level="warn")
 
     # -- periodic checks (agent metrics loop, every minute) --------------------------
+    def _drive_folders(self) -> list:
+        """(folder, what it holds) for everything that has to keep fitting on a drive: the games, Tofu with
+        its backups, and the worlds that games keep somewhere else (AppData on the Windows drive)."""
+        out = []
+        servers = self.mgr.load_servers()
+        for srv in servers:
+            directory = srv.get("directory") or ""
+            if directory:
+                out.append((directory, "servers"))
+        out.append((str(self.mgr.config_path.parent), "Tofu and its backups"))
+        for srv in servers:
+            try:
+                for prefix, full in self.mgr._backup_sources(srv):
+                    if prefix.startswith("_external/"):
+                        out.append((full, "the worlds of %s" % (srv.get("name") or srv.get("id"))))
+            except Exception:
+                continue
+        return out
+
     def check_resources(self, statuses):
         try:
             import psutil
@@ -353,21 +373,23 @@ class AlertCenter:
             min_gb = float(self._setting("alert_disk_gb", 5) or 5)
         except (TypeError, ValueError):
             min_gb = 5.0
-        seen = set()
-        for srv in self.mgr.load_servers():
-            d = srv.get("directory") or ""
-            drive = os.path.splitdrive(d)[0] or (d[:2] if d.startswith("\\\\") else "/")
-            if not d or not os.path.isdir(d) or drive in seen:
+        drives = {}
+        for folder, what in self._drive_folders():
+            if not os.path.exists(folder):
                 continue
-            seen.add(drive)
+            drive = os.path.splitdrive(folder)[0].upper() or "/"
+            _first, holds = drives.setdefault(drive, (folder, []))
+            if what not in holds:
+                holds.append(what)
+        for drive, (folder, holds) in drives.items():
             try:
-                free = shutil.disk_usage(d).free / (1024 ** 3)
+                free = shutil.disk_usage(folder).free / (1024 ** 3)
             except Exception:
                 continue
             if free < min_gb:
-                self.notify("disk", "drive:" + drive, f"\U0001F4BE Only {free:.1f} GB free on {drive or d}",
-                            "Updates and backups can fail when the disk is full. Delete old backups "
-                            "or move a server to another drive.", level="warn")
+                self.notify("disk", "drive:" + drive, f"\U0001F4BE Only {free:.1f} GB free on {drive}",
+                            "It holds %s. Worlds can't be saved, and updates and backups fail, when a drive is full. "
+                            "Delete old backups or move a server to another drive." % ", ".join(holds), level="warn")
 
 
 def _mb(v) -> str:
