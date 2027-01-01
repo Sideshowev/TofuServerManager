@@ -581,6 +581,44 @@ def fill(text: str, values: Optional[dict]) -> str:
     return out
 
 
+def backup_wait(mine) -> Optional[float]:
+    """The longest time in seconds between two backups by this server's own schedules, or None
+    when no clock makes them."""
+    if not isinstance(mine, dict):
+        return None
+    waits = []
+    for key, cfg in mine.items():
+        if not isinstance(cfg, dict):
+            continue
+        if not cfg.get("enabled"):
+            continue
+        if kind_of(key, cfg) != "backup":
+            continue
+        if cfg.get("mode") == "event":
+            continue
+        try:
+            mode = cfg.get("mode")
+            if mode == "daily":
+                days = sorted({int(d) for d in cfg.get("days") or []})
+                if not days:
+                    waits.append(86400.0)
+                else:
+                    max_gap = 0
+                    for i, day in enumerate(days):
+                        next_day = days[(i + 1) % len(days)]
+                        gap = (next_day - day) % 7
+                        if gap == 0:
+                            gap = 7
+                        max_gap = max(max_gap, gap)
+                    waits.append(max_gap * 86400.0)
+            else:
+                hours = float(cfg.get("hours", 24) or 24)
+                waits.append(hours * 3600.0)
+        except (TypeError, ValueError):
+            continue
+    return min(waits) if waits else None
+
+
 def first_of_kind(mine, kind: str, enabled_only: bool = True) -> Optional[dict]:
     """The server's first task of a kind (its old-style key first) - for the checks that
     ask "are backups planned?"."""

@@ -191,8 +191,9 @@ def _run(mgr, firewall: bool) -> dict:
                                "%s. Make a new backup now%s." % ("; ".join(chk.get("problems") or []).capitalize(),
                                                                 (" - the last one known to restore is " + good)
                                                                 if good else ""), "backup"))
-        from core.schedules import first_of_kind
-        has_backup_schedule = first_of_kind(sched.get(sid), "backup") is not None
+        from core.schedules import backup_wait, describe, first_of_kind
+        plan = first_of_kind(sched.get(sid), "backup")
+        has_backup_schedule = plan is not None
         newest = os.path.getmtime(b[0]["path"]) if b else None
         if not has_backup_schedule:
             if newest is None:
@@ -201,6 +202,19 @@ def _run(mgr, firewall: bool) -> dict:
             elif time.time() - newest > 7 * 86400:
                 items.append(_item(srv, "warning", "Last backup is %d days old" % ((time.time() - newest) // 86400),
                                    "Add a backup schedule so it happens on its own.", "schedule"))
+        else:
+            # a schedule that never gets its turn (this PC is off at that time) looks fine until a backup is needed
+            most = backup_wait(sched.get(sid))
+            try:
+                since = float(plan.get("since") or 0)
+            except (TypeError, ValueError):
+                since = 0.0
+            last = max(newest or 0, since)
+            if most and last and time.time() - last > most + 2 * 86400:
+                items.append(_item(srv, "warning", "The backup schedule isn't making backups",
+                                   "%s, but there has been no new backup for %d days. Pick a time when this PC is on "
+                                   "and Tofu's Watchdog is running, and make a backup now."
+                                   % (describe(plan), (time.time() - last) // 86400), "schedule"))
         # firewall (Windows): only for servers that have run, to keep this quick
         if firewall and os.name == "nt" and (st.get("isRunning") or newest):
             try:

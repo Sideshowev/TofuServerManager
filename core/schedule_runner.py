@@ -195,8 +195,17 @@ def run_task(mgr, api, sid: str, cfg: dict, log: Callable[[str], None] = print, 
             targets = [x for x in targets if mgr.is_running(x)]
             if cfg.get("restart") and targets:
                 mgr.warn_players(targets, "restarting", cfg.get("warn_minutes") or [])
+                failed = []
                 for x in targets:
-                    mgr.restart_server(x, user=user)
+                    try:
+                        mgr.restart_server(x, user=user)
+                    except Exception as e:
+                        n = (mgr.get_server(x) or {}).get("name") or x
+                        log(f"[ERROR] {n}: couldn't restart for its new settings: {e}")
+                        failed.append("%s (%s)" % (n, e))
+                if failed:
+                    return {"ran": len(failed) < len(targets),
+                            "note": "Changed %d setting(s), but couldn't restart %s." % (r["saved"], ", ".join(failed))}
                 return {"ran": True, "note": "Changed %d setting(s) and restarted." % r["saved"]}
             return {"ran": True, "note": "Changed %d setting(s); they're used from the next start." % r["saved"]}
         if kind == "update":
