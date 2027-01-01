@@ -130,6 +130,11 @@ def download(url: str, dest: str, progress: Optional[Callable] = None, sha1: Opt
         _rm(part)
         raise InstallError("Download of %s failed: %s. Check this PC's internet connection."
                            % (what, getattr(e, "reason", e)))
+    # a dropped connection just ends the data, without an error
+    if total and got < total:
+        _rm(part)
+        raise InstallError("Download of %s stopped early: %s of %s arrived. Check this PC's internet connection "
+                           "and try again." % (what, _fmt_mb(got), _fmt_mb(total)))
     if algo and expect and algo.hexdigest().lower() != expect:
         _rm(part)
         raise InstallError("The %s download was damaged (checksum mismatch). Try again." % what)
