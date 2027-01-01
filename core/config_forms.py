@@ -189,8 +189,29 @@ def raw_read(mgr, server_id: str, file_id: str) -> dict:
     return {"text": text, "exists": True, "format": fmt, "path": _show(path, srv.get("directory") or "")}
 
 
+def _check_syntax(fmt: str, text: str) -> None:
+    """Raises an error that says what's wrong when the text doesn't parse as its format."""
+    if text.startswith("\ufeff"):
+        text = text[1:]
+    if fmt == "json":
+        from core.mods_common import lenient_json
+        lenient_json(text)
+    elif fmt == "yaml":
+        import yaml
+        yaml.safe_load(text)
+    elif fmt == "xmlprop":
+        from xml.etree import ElementTree
+        ElementTree.fromstring(text)
+    elif fmt == "toml":
+        try:
+            import tomllib
+        except ImportError:
+            return  # an old Python can't check it
+        tomllib.loads(text)
+
+
 def raw_write(mgr, server_id: str, file_id: str, text: str, user: str = "system", force: bool = False) -> dict:
-    """Save the raw text (keeps a .bak). JSON/YAML that don't parse are refused unless force."""
+    """Save the raw text (keeps a .bak). JSON, YAML, XML or TOML that doesn't parse is refused unless force."""
     srv, path, fmt, label = _locate(mgr, server_id, file_id, raw=True)
     if not isinstance(text, str) or len(text) > 2_000_000:
         raise FormError("That text can't be saved here.")
@@ -198,14 +219,10 @@ def raw_write(mgr, server_id: str, file_id: str, text: str, user: str = "system"
         return _save_launch_args(mgr, server_id, " ".join(text.split()), user)
     if not force:
         try:
-            if fmt == "json":
-                from core.mods_common import lenient_json
-                lenient_json(text)
-            elif fmt == "yaml":
-                import yaml
-                yaml.safe_load(text)
+            _check_syntax(fmt, text)
         except Exception as e:
-            raise FormError("This doesn't look like valid %s (%s). Save anyway?" % (fmt.upper(), str(e)[:160]))
+            fmt_name = "XML" if fmt == "xmlprop" else fmt.upper()
+            raise FormError("This doesn't look like valid %s (%s). Save anyway?" % (fmt_name, str(e)[:160]))
     if mgr.is_running(server_id) and rewritten_on_exit(path) and not _flushing():
         # the game writes this file when it stops and would undo the edit: save it right before the next start
         _queue(mgr, server_id, RAW_PREFIX + file_id, {"text": text})
