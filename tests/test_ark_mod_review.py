@@ -123,6 +123,7 @@ class SecondInstallTests(unittest.TestCase):
 class OnlyShownMapsTests(unittest.TestCase):
     def test_power_can_be_held_to_some_maps(self):
         _e, m, ids, inst = cluster()
+        ark_cluster.POWER.clear()       # another test's cluster start may still be going in the background
         started = []
         m.start_server = lambda sid, user="system", **k: started.append(sid) or {"status": "started"}
         m.is_running = lambda sid: False

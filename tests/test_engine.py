@@ -7857,7 +7857,8 @@ class Round24AsaApiTests(unittest.TestCase):
                 t.start()
                 self.assertTrue(wait_for(lambda: mgr.processes["a"].pid == game.pid, 10))
                 self.assertTrue(mgr.is_running("a"))
-                self.assertEqual(mgr._read_registry("a")["pid"], game.pid)
+                # the saved state follows a moment after the one in memory
+                self.assertTrue(wait_for(lambda: mgr._read_registry("a").get("pid") == game.pid, 10))
                 self.assertEqual(mgr._read_registry("a")["state"], "running")
                 game.kill()
                 t.join(15)
