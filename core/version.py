@@ -7,12 +7,13 @@ Leave it empty to turn the check off for builds you don't publish; people can
 also point it elsewhere with the "update_repo" setting.
 """
 
-VERSION = "1.1.20"     # 1.1.15: SteamCMD installs judged by what SteamCMD says (not its exit code); no
+VERSION = "1.1.21"     # 1.1.15: SteamCMD installs judged by what SteamCMD says (not its exit code); no
 # 1.1.16: Jan 1 night loop rounds 26-32 (SteamCMD start line, Hytale drive root, whole mod replace, 7DTD random worlds and dashboard port, comments kept, ARK shared cluster folder, Steam login steps).
 # 1.1.17: rounds 33-38 (web sign-in tied to the browser, POST sign-out, one Watchdog across Windows sessions, 7DTD started directly instead of startdedicated.bat, ARK second install shares uploads, query port from settings file, up line found in long logs).
 # 1.1.18: rounds 39-45 (mod fixes: Project Zomboid keeps existing mods and finds Build 42 IDs, wrapper-folder zips and 7DTD modlets, Thunderstore off-mod updates, Conan/Arma/DayZ Workshop copies and keys, missing Workshop folders, Fabric version, no half copies, ARK Evolved SteamCMD for its own mod downloads).
 # 1.1.19: rounds 46-53 (Thunderstore patchers/config, Zomboid pasted IDs with spaces, Valheim own world per server, Terraria one player limit, Minecraft nogui, V Rising settings in its own folder, Sons of the Forest ports, Source/CS2 server token, Palworld empty settings file).
 # 1.1.20: rounds 54-55 (Space Engineers ports on the Ports page; Satisfactory and Palworld Quick Settings follow the player limit on the launch line).
+# 1.1.21: 1.1.20 joined with the five gserver night-loop fixes (Add and Edit Server on Python 3.15, backups in folders with #, accented player names over RCON, broken downloads refused, two saves of one file at once).
 #               server of an install starts while it updates; scheduled and automatic updates wait for
 #               every ARK map to be empty; failed automatic updates wait hours; Vintage Story updates
 #               put the old version back on a failure; 7 Days to Die stops wait for the world to load;
