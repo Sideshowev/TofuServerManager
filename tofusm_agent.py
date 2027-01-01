@@ -96,10 +96,16 @@ def load_agent_state() -> dict:
 
 
 def load_schedule_runs(state: dict) -> dict:
+    """When each task last ran. Raises OSError while another program holds the file:
+    taken for empty, tasks that just ran would run again."""
+    from core import safe_write
     try:
-        return json.loads(SCHEDULE_RUNS_PATH.read_text(encoding="utf-8"))
-    except Exception:
-        return dict(state.get("last_runs", {}) or {})  # migrate from the old location
+        runs = safe_write.patient(
+            str(SCHEDULE_RUNS_PATH), lambda: json.loads(SCHEDULE_RUNS_PATH.read_text(encoding="utf-8"))
+        )
+    except (FileNotFoundError, ValueError):
+        runs = None
+    return runs if isinstance(runs, dict) else dict(state.get("last_runs", {}) or {})  # migrate from the old location
 
 
 def save_schedule_runs(runs: dict):
@@ -696,7 +702,11 @@ class TofuSMAgent:
     def _check_schedules(self):
         from core import schedules
         state = load_agent_state()
-        last_runs = load_schedule_runs(state)
+        try:
+            last_runs = load_schedule_runs(state)
+        except OSError as e:
+            agent_log(f"[WARN] schedules: {e} - looking again in a moment")
+            return
         known = {s.get("id") for s in self.mgr.load_servers()}
         todo, changed = schedules.due_tasks(state, last_runs, time.time(), known)
         if changed:

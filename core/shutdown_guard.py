@@ -48,8 +48,10 @@ def remember(mgr, ids: List[str]) -> None:
 def take(mgr, now: Optional[float] = None) -> List[str]:
     """The servers that were running when Windows closed, once (then forgotten)."""
     p = _path(mgr)
+    from core import safe_write
+    # antivirus reads everything at start-up: wait for it, or the servers stay off
     try:
-        data = json.loads(p.read_text(encoding="utf-8"))
+        data = safe_write.patient(str(p), lambda: json.loads(p.read_text(encoding="utf-8")))
     except Exception:
         return []
     try:
