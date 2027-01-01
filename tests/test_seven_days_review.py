@@ -66,7 +66,7 @@ class SevenDaysReviewTests(unittest.TestCase):
         from core import save_places, config_forms, quick_settings
         with unittest.mock.patch.object(save_places, "appdata", lambda: "/appdata"):
             got = save_places._seven_days(str(self.d), "")
-        self.assertEqual(got, [str(Path("/appdata") / "7DaysToDie" / "Saves")])
+        self.assertEqual([Path(p) for p in got], [Path("/appdata") / "7DaysToDie" / "Saves"])
         keys = [e["key"] for e in config_forms.scan(STOCK.splitlines(), "xmlprop")]
         self.assertEqual(keys, ["ServerName", "ServerPort"])
 

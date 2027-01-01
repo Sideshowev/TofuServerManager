@@ -32,15 +32,18 @@ class OneWindowTests(unittest.TestCase):
     def test_windows_also_locks_the_file_every_session_sees(self):
         """The Local\\ mutex covers one sign-in session only; the boot task's Watchdog runs in
         session 0, so the file lock is what keeps a second Watchdog from starting there."""
-        import fcntl
         import os
         import tempfile
         import types
         from unittest import mock
-        fake = types.ModuleType("msvcrt")
-        fake.LK_NBLCK, fake.LK_UNLCK = 2, 0
-        fake.locking = lambda fd, mode, n: fcntl.flock(fd, fcntl.LOCK_UN if mode == 0
-                                                      else fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if os.name == "nt":
+            import msvcrt as fake           # the real thing
+        else:
+            import fcntl
+            fake = types.ModuleType("msvcrt")
+            fake.LK_NBLCK, fake.LK_UNLCK = 2, 0
+            fake.locking = lambda fd, mode, n: fcntl.flock(fd, fcntl.LOCK_UN if mode == 0
+                                                          else fcntl.LOCK_EX | fcntl.LOCK_NB)
         base = tempfile.mkdtemp()
         win = types.SimpleNamespace(name="nt", path=os.path)
         with mock.patch.dict(sys.modules, {"msvcrt": fake}), mock.patch.object(single_instance, "os", win), \

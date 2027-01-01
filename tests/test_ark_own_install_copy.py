@@ -9,6 +9,7 @@ import os
 import unittest
 from pathlib import Path
 
+from tests.links import link_dir
 from tests.test_engine import engine, make_env
 
 
@@ -157,10 +158,10 @@ class OwnInstallCopyTests(unittest.TestCase):
         new = Path(self.ac.separate(self.m, self.ids["Ragnarok"])["target"])
         shutil.copytree(self.root / "Valheim", new / "Valheim")
         alias = self.tmp / "alias-of-new"
-        os.symlink(new, alias, target_is_directory=True)
+        link_dir(new, alias)
         self.assertEqual(self.ac.copied_games(self.m, str(alias), [str(self.root), str(alias)]), [])
         twin = self.tmp / "alias-of-root"                           # the original seen by a second name
-        os.symlink(self.root, twin, target_is_directory=True)
+        link_dir(self.root, twin)
         self.assertFalse(self.ac._same_place(str(new), str(self.root)))
         self.assertTrue(self.ac._same_place(str(twin), str(self.root)))
 

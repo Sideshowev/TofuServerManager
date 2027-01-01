@@ -5602,7 +5602,15 @@ class DataFileSafetyTests(unittest.TestCase):
         events = []
         m.add_listener(lambda e, sid, info: events.append((e, info)))
         m.start_server("c")
-        (tmp / "c").rename(tmp / "c_moved")                  # its folder vanishes while it runs
+        def move_away():
+            try:
+                (tmp / "c").rename(tmp / "c_moved")
+                return True
+            except PermissionError:
+                return False
+
+        # its folder vanishes (Windows only allows that once the crashed program has ended)
+        self.assertTrue(wait_for(move_away, 15, 0.02))
         self.assertTrue(wait_for(lambda: any(e == "gave_up" for e, _ in events), 30))
         names = [e for e, _ in events]
         self.assertEqual(names.count("restarting"), 2)       # tried every allowed restart
@@ -6337,10 +6345,8 @@ class Round11ServerFileTests(unittest.TestCase):
         self.assertTrue(bat["program"])
         self.assertFalse(bat["editable"])
         # a link that leads out of the folder is refused
-        try:
-            os.symlink(str(self.tmp), str(self.root / "escape"), target_is_directory=True)
-        except (OSError, NotImplementedError):
-            return
+        from links import link_dir
+        link_dir(self.tmp, self.root / "escape")
         self.assertFalse(self.call("files.list", path="escape").success)
         self.assertFalse(self.call("files.read", path="escape/servers.json").success)
         self.assertTrue(next(e for e in self.call("files.list").data["entries"] if e["name"] == "escape")["locked"])
@@ -7748,7 +7754,8 @@ class Round24AsaApiTests(unittest.TestCase):
         exe, _ = mgr._resolve_executable(mgr.get_server("a"))
         self.assertEqual(os.path.normcase(exe), os.path.normcase(str(win / "AsaApiLoader.exe")))
         from core import game_defaults
-        self.assertEqual(game_defaults.working_dir(mgr.get_server("a"), exe, str(tmp / "ASA")), str(win))
+        self.assertEqual(os.path.normcase(game_defaults.working_dir(mgr.get_server("a"), exe, str(tmp / "ASA"))),
+                         os.path.normcase(str(win)))
         info = ark_api.info(mgr, "a")
         self.assertTrue(info["in_use"] and not info["mixed"])
         # plugins off and on: the folder moves, nothing is deleted
@@ -8082,8 +8089,13 @@ class Round27BackupCopyTests(unittest.TestCase):
         m.backup_server_world("a")
         m.set_setting("backup_mirror_dir", str(Path(tempfile.mkdtemp()) / "nas"))
         real = os.path.isdir
+
+        def offline(p):           # only the second folder is slow (pathlib uses os.path.isdir too)
+            if Path(p).name == "nas":
+                time.sleep(3)
+            return real(p)
         try:
-            backup_mirror.os.path.isdir = lambda p: (time.sleep(3), real(p))[1]
+            backup_mirror.os.path.isdir = offline
             t = time.time()
             r = backup_mirror.missing(m, timeout=0.5)
         finally:
@@ -12080,7 +12092,7 @@ class Round106StartBatTests(unittest.TestCase):
     def test_the_servers_own_start_bat_is_left_alone(self):
         tmp, m, d = self._srv()
         own = d / "start.bat"
-        own.write_text("@echo off\r\njava -Xmx8G -jar forge-server.jar nogui\r\n", encoding="utf-8")
+        own.write_bytes(b"@echo off\r\njava -Xmx8G -jar forge-server.jar nogui\r\n")
         srvs = m.load_servers()
         srvs[0]["executable"] = str(own)
         srvs[0]["launchArgs"] = ""
@@ -12091,7 +12103,7 @@ class Round106StartBatTests(unittest.TestCase):
 
     def test_someone_elses_start_bat_is_kept_and_tofus_goes_beside_it(self):
         tmp, m, d = self._srv()
-        (d / "start.bat").write_text("echo the host's own launcher\r\n", encoding="utf-8")
+        (d / "start.bat").write_bytes(b"echo the host's own launcher\r\n")
         path = m.generate_start_bat("s")
         self.assertEqual((d / "start.bat").read_bytes(), b"echo the host's own launcher\r\n")
         self.assertTrue(path.endswith("start_tofu.bat"), path)

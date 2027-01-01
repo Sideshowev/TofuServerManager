@@ -127,7 +127,7 @@ class ServerFormMixin:
                     desc = desc + "  [Needs Steam account login]"
             preset_desc_label.configure(text=desc)
 
-        preset_var.trace("w", on_preset_change)
+        preset_var.trace_add("write", on_preset_change)
 
         ctk.CTkLabel(
             form_frame, text="Game port", anchor="w", text_color=THEME["text_light"],
@@ -360,7 +360,7 @@ class ServerFormMixin:
             else:
                 steam_frame.pack_forget()
 
-        type_var.trace("w", on_type_change)
+        type_var.trace_add("write", on_type_change)
         if type_var.get() == "steamcmd":
             steam_frame.pack(fill="x", padx=10, pady=(8, 0), before=adv_btn)
         else:

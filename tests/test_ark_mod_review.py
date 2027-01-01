@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import server_manager as SM  # noqa: E402
 from core import ark_cluster, ark_homes, ark_modlib, ark_setup  # noqa: E402
+from links import link_dir  # noqa: E402
 from test_ark_mod_world import DRAGON, REL, blocked, cluster  # noqa: E402
 
 
@@ -30,7 +31,7 @@ class ArkModReviewTests(unittest.TestCase):
         _e, m, ids, inst = cluster(maps=("The Island", "Ragnarok"))
         island, rag = ids
         link = Path(str(inst) + "-link")
-        os.symlink(inst, link)
+        link_dir(inst, link)
         servers = m.load_servers()
         for s in servers:
             if s["id"] == rag:
