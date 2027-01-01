@@ -28,6 +28,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable, List, Optional
 
+from core import file_lock, safe_write
+
 DEFAULT_TIME = "05:00"
 WINDOW_HOURS = 2          # a PC that was off at 05:00 doesn't reboot at lunch time
 PLAN_MAX_AGE = 3 * 3600   # a boot plan older than this is ignored (normal boot rules apply)
@@ -87,18 +89,30 @@ def _state_path(mgr) -> Path:
     return p / "nightly.json"
 
 
+def _load_state(mgr) -> dict:
+    """The notes, for a change. Waits while another program holds the file, then raises OSError: taken for
+    empty, the PC would restart twice in one night and the servers would not come back."""
+    p = _state_path(mgr)
+    try:
+        data = safe_write.patient(str(p), lambda: json.loads(p.read_text(encoding="utf-8")))
+    except (FileNotFoundError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
 def read_state(mgr) -> dict:
     try:
-        return json.loads(_state_path(mgr).read_text(encoding="utf-8"))
-    except Exception:
+        return _load_state(mgr)
+    except OSError:
         return {}
 
 
 def write_state(mgr, **fields) -> dict:
-    st = read_state(mgr)
-    st.update(fields)
-    from core import safe_write
-    safe_write.write_text(str(_state_path(mgr)), json.dumps(st, indent=2))
+    p = _state_path(mgr)
+    with file_lock.held(p):
+        st = _load_state(mgr)
+        st.update(fields)
+        safe_write.write_text(str(p), json.dumps(st, indent=2))
     return st
 
 
@@ -125,7 +139,10 @@ def due(mgr, now: Optional[float] = None) -> bool:
     t = d.replace(hour=h, minute=m, second=0, microsecond=0)
     if now < t.timestamp() or now - t.timestamp() > WINDOW_HOURS * 3600:
         return False
-    st = read_state(mgr)
+    try:
+        st = _load_state(mgr)
+    except OSError:
+        return False  # can't tell whether it already ran tonight: look again in a moment
     if st.get("last_date") == t.date().isoformat():
         return False
     # just rebooted by this very restart (the clock is still inside the window)
@@ -274,6 +291,14 @@ def run(mgr, tracker=None, notify: Optional[Callable[[str, str], None]] = None,
             except Exception as e:
                 log("[WARN] nightly notice failed: %s" % e)
 
+    def note(**fields):
+        """Save where the run is. The servers are stopped by now, so a note that
+        can't be saved must not end the run: they would stay off."""
+        try:
+            write_state(mgr, **fields)
+        except OSError as e:
+            log("[WARN] nightly: couldn't save its notes: %s" % e)
+
     if running:
         lead = cfg["warn"][0] if cfg["warn"] else 0
         tell("Nightly restart in %d minutes" % lead if lead else "Nightly restart now",
@@ -298,7 +323,7 @@ def run(mgr, tracker=None, notify: Optional[Callable[[str, str], None]] = None,
     backups = []
     not_backed_up = []
     if cfg["backup"]:
-        write_state(mgr, phase="backing up")
+        note(phase="backing up")
         for sid in running:
             try:
                 r = mgr.backup_server_world(sid, reason="nightly") or {}
@@ -317,7 +342,7 @@ def run(mgr, tracker=None, notify: Optional[Callable[[str, str], None]] = None,
     try:
         from core import mod_updates
         if mod_updates.mode(mgr) == "auto":
-            write_state(mgr, phase="updating mods")
+            note(phase="updating mods")
             mods_done = mod_updates.apply_pending(mgr, log=log)
             if mods_done:
                 tell("\U0001F9E9 Mods updated", "\n".join(mods_done))
@@ -325,7 +350,7 @@ def run(mgr, tracker=None, notify: Optional[Callable[[str, str], None]] = None,
         log("[WARN] nightly mod updates: %s" % e)
     games_done = []
     try:
-        write_state(mgr, phase="updating games")
+        note(phase="updating games")
         games_done = update_games(mgr, log=log)
         if games_done:
             tell("\u2B06 Game updates installed", "\n".join(games_done))
@@ -333,8 +358,8 @@ def run(mgr, tracker=None, notify: Optional[Callable[[str, str], None]] = None,
         log("[WARN] nightly game updates: %s" % e)
     summary = {"at": now, "date": today, "bring_back": p["bring_back"], "sleeping": p["sleeping"],
                "backed_up": backups, "rebooted": False, "mods": mods_done, "games": games_done}
-    write_state(mgr, phase="rebooting", boot_plan={"at": time.time(), "bring_back": p["bring_back"],
-                                                    "sleeping": p["sleeping"]}, last_summary=summary)
+    note(phase="rebooting", boot_plan={"at": time.time(), "bring_back": p["bring_back"],
+                                         "sleeping": p["sleeping"]}, last_summary=summary)
     ok = False
     try:
         ok = bool(reboot())
@@ -342,12 +367,12 @@ def run(mgr, tracker=None, notify: Optional[Callable[[str, str], None]] = None,
         log("[WARN] nightly reboot failed: %s" % e)
     if ok:
         summary["rebooted"] = True
-        write_state(mgr, rebooting_at=time.time(), last_summary=summary)
+        note(rebooting_at=time.time(), last_summary=summary)
         log("[NIGHTLY] Windows restarts in %d seconds" % REBOOT_DELAY)
         return summary
     # Windows wouldn't restart (or this isn't Windows): bring the servers back now.
     log("[WARN] nightly: Windows didn't restart - starting the servers again without a reboot")
-    write_state(mgr, boot_plan=None, phase="done", last_summary=summary)
+    note(boot_plan=None, phase="done", last_summary=summary)
     up, failed = [], []
     for sid in p["bring_back"]:
         try:

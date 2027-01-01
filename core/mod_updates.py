@@ -22,7 +22,7 @@ import shutil
 import time
 from typing import Callable, Dict, List, Optional
 
-from core import safe_write
+from core import file_lock, safe_write
 
 MODES = ("off", "notify", "auto")
 ROLLBACK_HOURS = 3
@@ -83,21 +83,35 @@ def _state_path(mgr) -> str:
     return os.path.join(str(mgr.config_path.parent), "runtime", "mod_updates.json")
 
 
+def _load_state(mgr) -> dict:
+    """The notes, for a change. Waits while another program holds the file, then raises OSError."""
+    p = _state_path(mgr)
+
+    def _read():
+        with open(p, encoding="utf-8") as f:
+            return json.load(f)
+
+    try:
+        data = safe_write.patient(p, _read)
+    except (FileNotFoundError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
 def read_state(mgr) -> dict:
     try:
-        with open(_state_path(mgr), encoding="utf-8") as f:
-            return json.load(f)
-    except Exception:
+        return _load_state(mgr)
+    except OSError:
         return {}
 
 
 def write_state(mgr, **kw) -> dict:
-    st = read_state(mgr)
-    st.update(kw)
     p = _state_path(mgr)
     os.makedirs(os.path.dirname(p), exist_ok=True)
-    from core import safe_write
-    safe_write.write_text(p, json.dumps(st, indent=1))
+    with file_lock.held(p):
+        st = _load_state(mgr)
+        st.update(kw)
+        safe_write.write_text(p, json.dumps(st, indent=1))
     return st
 
 
