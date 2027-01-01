@@ -30,7 +30,7 @@ import urllib.request
 from typing import Callable, Dict, Optional
 
 ALL_EVENTS = ("crash", "gave_up", "frozen", "start_failed", "stop_failed", "update_failed", "backup_failed", "ram",
-              "disk", "discord_off")
+              "disk", "task_failed", "discord_off")
 # the events there were before "frozen": a saved list with all of these ticked gets new ones too
 _FIRST_EVENTS = ("crash", "gave_up", "update_failed", "backup_failed", "ram", "disk")
 EVENT_LABELS = {
@@ -43,11 +43,12 @@ EVENT_LABELS = {
     "backup_failed": "A backup failed",
     "ram": "RAM is running high",
     "disk": "Disk space is low",
+    "task_failed": "A scheduled settings change or command failed",
     "discord_off": "The Discord bot can't sign in",
 }
 COOLDOWN = {"crash": 600, "gave_up": 60, "start_failed": 300, "stop_failed": 3600, "frozen": 3600,
             "update_failed": 1800, "backup_failed": 3600,
-            "ram": 3600, "disk": 6 * 3600, "discord_off": 3600, "test": 0}
+            "ram": 3600, "disk": 6 * 3600, "task_failed": 600, "discord_off": 3600, "test": 0}
 RETRY_AFTER_FAILURE = 60      # seconds before an alert that reached nobody may be sent again
 # an alert that reached nobody (no internet yet after a power cut) is kept and tried again after these waits
 RETRY_STEPS = (60, 120, 300, 600)
@@ -313,6 +314,10 @@ class AlertCenter:
         elif event == "stop_failed":
             self.notify("stop_failed", server_id, f"\u26A0\uFE0F {name} won't stop",
                         str(info.get("error") or "")[:1500], level="warn")
+        elif event == "task_failed":
+            text = "%s: %s" % (info.get("task") or "Scheduled task", str(info.get("error") or "")[:1200])
+            self.notify("task_failed", server_id, f"\u26A0\uFE0F {name}: a scheduled task didn't work", text,
+                        level="warn")
         elif event == "discord_off":
             self.notify("discord_off", None, "\u26A0\uFE0F Tofu's Discord bot is off",
                         str(info.get("error") or "") + " Until then there are no buttons and no alerts in Discord.",

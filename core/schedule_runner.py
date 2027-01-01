@@ -104,6 +104,12 @@ def _restart_cluster(mgr, sid, name, cfg, log, user) -> Optional[dict]:
             "note": res.get("note", "")}
 
 
+def _task_name(cfg: dict) -> str:
+    """What the owner called this task, or else what it does."""
+    from core.schedules import KINDS
+    return cfg.get("label") or KINDS.get(cfg.get("kind")) or "Scheduled task"
+
+
 def run_task(mgr, api, sid: str, cfg: dict, log: Callable[[str], None] = print, alerts=None,
              wait: Optional[Callable[[float], bool]] = None, user: str = "schedule",
              lock_timeout: float = 3 * 3600) -> dict:
@@ -185,9 +191,14 @@ def run_task(mgr, api, sid: str, cfg: dict, log: Callable[[str], None] = print, 
             from core import settings_switch
             r = settings_switch.apply(mgr, sid, cfg.get("values") or {}, user=user)
             log(f"[INFO] {name}: changed {r['saved']} setting(s) on schedule")
+            missed = ""
             if r.get("failed"):
-                log(f"[WARN] {name}: some settings weren't changed: "
-                    + "; ".join("%s: %s" % (f.get("label"), f.get("error")) for f in r["failed"]))
+                text = "; ".join("%s: %s" % (f.get("label"), f.get("error")) for f in r["failed"])
+                missed = " Not changed: %s." % text
+                log(f"[WARN] {name}: some settings weren't changed: " + text)
+                if alerts is not None:
+                    alerts.on_event("task_failed", sid, {"name": name, "task": _task_name(cfg),
+                                                         "error": "Some settings weren't changed: " + text})
             targets = [sid]
             if srv.get("clusterId") and settings_switch._is_ark(srv):   # ARK rules go to every map
                 targets += [s["id"] for s in mgr.load_servers()
@@ -205,9 +216,10 @@ def run_task(mgr, api, sid: str, cfg: dict, log: Callable[[str], None] = print, 
                         failed.append("%s (%s)" % (n, e))
                 if failed:
                     return {"ran": len(failed) < len(targets),
-                            "note": "Changed %d setting(s), but couldn't restart %s." % (r["saved"], ", ".join(failed))}
-                return {"ran": True, "note": "Changed %d setting(s) and restarted." % r["saved"]}
-            return {"ran": True, "note": "Changed %d setting(s); they're used from the next start." % r["saved"]}
+                            "note": "Changed %d setting(s), but couldn't restart %s." % (r["saved"], ", ".join(failed))
+                                    + missed}
+                return {"ran": True, "note": "Changed %d setting(s) and restarted." % r["saved"] + missed}
+            return {"ran": True, "note": "Changed %d setting(s); they're used from the next start." % r["saved"] + missed}
         if kind == "update":
             try:
                 group = mgr.update_group(sid)
@@ -236,6 +248,8 @@ def run_task(mgr, api, sid: str, cfg: dict, log: Callable[[str], None] = print, 
             alerts.on_event("update_failed", sid, {"name": name, "error": str(e)})
         elif alerts and kind == "start":
             alerts.on_event("start_failed", sid, {"name": name, "error": str(e), "when": "schedule"})
+        elif alerts and kind in ("settings", "command"):
+            alerts.on_event("task_failed", sid, {"name": name, "task": _task_name(cfg), "error": str(e)})
         return {"ran": False, "note": "Failed: %s" % e}
     finally:
         lock.release()
