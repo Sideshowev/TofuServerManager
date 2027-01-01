@@ -319,6 +319,8 @@ class TofuSMAgent:
                 raw = {}
             if not bot_token(self.manager.config_path.parent, raw):   # discord_config.json or the Discord bot window
                 agent_log("[INFO] Discord bot not configured (no token)")
+                from core import discord_state
+                discord_state.clear(self.manager)     # not used any more: nothing to fix
                 return
         except Exception as e:
             agent_log(f"[WARN] could not read discord_config.json: {e}")

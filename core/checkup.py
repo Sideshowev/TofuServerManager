@@ -306,6 +306,10 @@ def _run(mgr, firewall: bool) -> dict:
                                                                    "s" if len(ports) > 1 else "", shown),
                            "They can't run at the same time like this. Fix automatically gives the server "
                            "that isn't running its own free ports.", "ports"))
+    from core import discord_state
+    bot = discord_state.problem(mgr)
+    if bot:
+        items.append(_item(None, "problem", "The Discord bot is off", bot))
     for prob in getattr(mgr, "file_problems", None) or []:    # damaged data files Tofu recovered from
         items.append(_item(None, "problem", prob["title"], prob["fix"]))
     items.sort(key=lambda i: (ORDER.get(i["level"], 3), i.get("server") or ""))

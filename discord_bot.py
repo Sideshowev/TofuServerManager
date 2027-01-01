@@ -1831,6 +1831,23 @@ def _make_client(token):
     return client
 
 
+def _bot_problem(text: str) -> None:
+    """Remember why the bot is off (Checkup shows it) and tell the owner another way; "" when it's fine again."""
+    mgr = get_server_manager()
+    if mgr is None:
+        return
+    try:
+        from core import discord_state
+        if text:
+            discord_state.set_problem(mgr, text)
+            mgr._emit("discord_off", None, name="Discord bot", error=text)
+        else:
+            discord_state.clear(mgr)
+            mgr._emit("discord_on", None, name="Discord bot")
+    except Exception as e:
+        print("[WARN] Discord bot state: %s" % e)
+
+
 def start_bot(app_instance=None):
     """Start the bot on a background thread (keeps running, reconnects, restarts on crashes)."""
     global _app_instance, _listener_added
@@ -1846,6 +1863,7 @@ def start_bot(app_instance=None):
     token = bot_token(mgr0.config_path.parent if mgr0 is not None else _base_dir(), raw)
     if not token:
         print("[INFO] Discord bot token not configured; skipping bot startup.")
+        _bot_problem("")
         return
     global _raw_config
     _raw_config = dict(raw)
@@ -1864,13 +1882,17 @@ def start_bot(app_instance=None):
         while not _stop.is_set():
             client = _make_client(token)
             began = time.time()
+            _bot_problem("")
             try:
                 client.run(token, log_handler=None)
             except discord.LoginFailure:
                 print("[ERROR] Discord login failed - the bot token is wrong or was reset (paste it again in Tofu: Settings > Discord bot)")
+                _bot_problem("Discord refused the bot's token: it is wrong or was reset. "
+                             "Paste a new one in Settings > Discord bot.")
                 return
             except discord.PrivilegedIntentsRequired as e:
                 print("[ERROR] Discord: %s" % e)
+                _bot_problem("Discord: %s" % e)
                 return
             except Exception as e:
                 print("[ERROR] Discord bot stopped: %s" % e)
