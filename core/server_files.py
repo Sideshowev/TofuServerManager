@@ -417,7 +417,32 @@ def _audit(mgr, action, sid, user, **details):
         pass
 
 
-def write_text(mgr, sid: str, rel: str, text: str, version=None, create: bool = False, user: str = "api") -> dict:
+def _check_typo(name: str, old: str, new: str) -> None:
+    """Refuse a JSON, YAML, XML or TOML file that was fine before this edit and doesn't parse any more.
+    A file that never parsed (some games have their own odd format) is saved without a question."""
+    kinds = {".json": "json", ".yaml": "yaml", ".yml": "yaml", ".xml": "xmlprop", ".toml": "toml"}
+    fmt = kinds.get(os.path.splitext(name)[1].lower())
+    if fmt is None or not old.strip():
+        return
+    from core.config_forms import _check_syntax
+    try:
+        _check_syntax(fmt, old)
+    except Exception:
+        return
+    try:
+        _check_syntax(fmt, new)
+    except Exception as e:
+        mark = getattr(e, "problem_mark", None)
+        if mark is not None:
+            why = "%s, line %d" % (getattr(e, "problem", "") or "typo", mark.line + 1)
+        else:
+            why = str(e)[:160]
+        label = "XML" if fmt == "xmlprop" else fmt.upper()
+        raise FileError("This doesn't look like valid %s (%s). Save anyway?" % (label, why), "typo") from None
+
+
+def write_text(mgr, sid: str, rel: str, text: str, version=None, create: bool = False, user: str = "api",
+               force: bool = False) -> dict:
     box = Box(mgr, sid)
     full = box.path(rel, must_exist=not create)
     name = os.path.basename(full)
@@ -440,6 +465,8 @@ def write_text(mgr, sid: str, rel: str, text: str, version=None, create: bool = 
             crlf = "\r\n" in old_text
         except FileError:
             raise FileError("That's a binary file, so it can't be edited as text.", "binary")
+        if not force:
+            _check_typo(name, old_text, text)
     data = text.replace("\r\n", "\n")
     if crlf:
         data = data.replace("\n", "\r\n")

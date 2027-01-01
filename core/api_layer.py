@@ -1473,7 +1473,8 @@ class ApiLayer:
                 if not isinstance(params.get("text"), str):
                     raise ApiError("missing_param", "text is required")
                 return sf.write_text(self.mgr, sid, path, params["text"], version=params.get("version"),
-                                     create=bool(params.get("create")), user=user)
+                                     create=bool(params.get("create")), user=user,
+                                     force=bool(params.get("force")))
             if what == "mkdir":
                 return sf.make_folder(self.mgr, sid, path, str(self._req(params, "name")), user=user)
             if what == "rename":

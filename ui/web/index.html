@@ -2105,11 +2105,13 @@ async function openFile(path){
 }
 function showTabOnly(t){ document.querySelectorAll("#mg-tabs button").forEach(b=>b.classList.toggle("on", b.dataset.t===t));
   document.querySelectorAll("#m-manage section").forEach(s=>s.hidden = s.dataset.p!==t); }
-async function fbSave(){ const e = FB.edit; if(!e || e.ro) return; $("fb-esave").disabled = true;
-  try{ const r = await act("files.write",{server_id:CUR, path:e.path, text:$("fb-text").value, version:e.version});
+async function fbSave(force){ const e = FB.edit; if(!e || e.ro) return; $("fb-esave").disabled = true;
+  try{ const r = await act("files.write",{server_id:CUR, path:e.path, text:$("fb-text").value, version:e.version, force:force===true});
     const txt = $("fb-text").value; e.version = r.version; e.dirty = () => $("fb-text").value!==txt;
     toast("Saved "+e.path.split("/").pop()+(r.running?" - restart the server to use it":"")); loadActivity(); }
-  catch(err){ toast("Not saved: "+err.message, 9000); }
+  catch(err){
+    if(force!==true && err.message.endsWith("Save anyway?")){ if(confirm(err.message)) return fbSave(true); toast("Not saved", 4000); }
+    else toast("Not saved: "+err.message, 9000); }
   $("fb-esave").disabled = false; }
 $("fb-esave").onclick = fbSave;
 $("fb-text").onkeydown = ev => { if((ev.ctrlKey||ev.metaKey) && ev.key.toLowerCase()==="s"){ ev.preventDefault(); fbSave(); }
