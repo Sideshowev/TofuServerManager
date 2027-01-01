@@ -49,6 +49,18 @@ def http_bytes(url: str, timeout: int = 600, max_bytes: int = 2_000_000_000) -> 
         data = r.read(max_bytes + 1)
     if len(data) > max_bytes:
         raise ModError("Download is too large")
+    # a connection that drops halfway gives no error here, only less than the site said it would send
+    if r.headers.get("Content-Encoding") is None:
+        expected = r.headers.get("Content-Length")
+        try:
+            expected = int(expected)
+        except (TypeError, ValueError):
+            expected = 0
+        if len(data) < expected:
+            raise ModError(
+                "The download stopped halfway (%d of %d bytes). Check the internet connection and try again."
+                % (len(data), expected)
+            )
     return data
 
 
