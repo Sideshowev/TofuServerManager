@@ -733,6 +733,13 @@ def _appdata_tofu() -> Path:
     from core.rebrand import appdata_folder
     return appdata_folder()
 
+
+class ServerList(list):
+    """The server list as it was read. ``base`` is the text it came from, so a save can tell its own changes from
+    those another part of Tofu saved meanwhile."""
+    base = None
+
+
 class ServerManager:
     """Core server lifecycle management.
 
@@ -813,16 +820,20 @@ class ServerManager:
         except FileNotFoundError:
             return []
         key = (st.st_mtime_ns, st.st_size)
-        if self._servers_cache[0] != key:
-            self._servers_cache = (key, self._read_servers_text(p))
+        cache = self._servers_cache          # another thread may put a newer one there meanwhile
+        if cache[0] != key:
+            cache = self._servers_cache = (key, self._read_servers_text(p))
+        text = cache[1]
         try:
-            data = json.loads(self._servers_cache[1] or "[]")
+            data = json.loads(text or "[]")
         except ValueError:
             data = None
         if isinstance(data, list):
             if data and not getattr(self, "_servers_backed_up", False):
                 self._servers_backed_up = True
-                self._ensure_servers_backup(self._servers_cache[1])
+                self._ensure_servers_backup(text)
+            data = ServerList(data)
+            data.base = text
             return data
         return self._recover_servers_file()
 
@@ -902,14 +913,15 @@ class ServerManager:
             return copy.deepcopy(servers)
 
     def save_servers(self, servers: list[dict]) -> None:
-        """Save the server list. The window and the Watchdog both change it: when the file
-        changed since this process last read it, the other process's changes to servers
+        """Save the server list. The window, the web panel and the Watchdog all change it: when the
+        file changed since this list was read, the other changes to servers
         this save didn't touch are kept (and servers it added stay), instead of this save
         quietly undoing them."""
         from core import file_lock
         p = self.config_path
+        ours = servers
         with file_lock.held(p):
-            servers = self._merge_servers_from_disk(servers)
+            servers = self._merge_servers_from_disk(ours)
             text = json.dumps(servers, indent=2)
             from core.paths import atomic_write_text
             atomic_write_text(p, text)
@@ -922,18 +934,19 @@ class ServerManager:
                 self._servers_cache = ((st.st_mtime_ns, st.st_size), text)
             except OSError:
                 self._servers_cache = (None, None)
+            if isinstance(ours, ServerList):
+                ours.base = json.dumps(ours)   # the same list may be changed and saved again
 
     def _merge_servers_from_disk(self, ours: list) -> list:
-        base_key, base_text = self._servers_cache
-        if base_key is None or not base_text:
+        """Keep what others saved since ``ours`` was read: servers this save didn't touch come from the file."""
+        base_text = getattr(ours, "base", None)
+        if base_text is None:
+            base_text = self._servers_cache[1]
+        if not base_text:
             return ours
         p = self.config_path
-        try:
-            st = p.stat()
-        except OSError:
-            return ours
-        if (st.st_mtime_ns, st.st_size) == base_key:
-            return ours                      # nobody else saved since we read it
+        if not p.exists():
+            return ours                      # the file is gone: write the whole list again
         try:
             disk = json.loads(self._read_servers_text(p) or "[]")
             base = json.loads(base_text)
@@ -941,6 +954,8 @@ class ServerManager:
             return ours
         if not isinstance(disk, list) or not isinstance(base, list):
             return ours
+        if disk == base:
+            return ours   # nobody else saved since we read it
 
         def by_id(lst):
             return {s.get("id"): s for s in lst if isinstance(s, dict) and s.get("id")}
