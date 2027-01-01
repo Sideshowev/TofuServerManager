@@ -102,10 +102,11 @@ def rcon_command(host, port, password, command, timeout=15, use_marker=True):
             if pid == marker_id:
                 break
             if ptype == 0 and pid == req_id:
-                chunks.append(body.decode("utf-8", errors="replace"))
+                chunks.append(body)
                 if not got_reply:
                     got_reply = True
                     sock.settimeout(1.5)  # rest of a multi-packet reply arrives quickly
-        return "".join(chunks).strip()
+        # put together first: a letter can be split over two packets
+        return b"".join(chunks).decode("utf-8", errors="replace").strip()
     finally:
         sock.close()
