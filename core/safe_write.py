@@ -14,6 +14,7 @@ cleaned up.
 """
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import stat
@@ -74,6 +75,20 @@ def patient(path: str, action):
                 continue
             raise
     raise FileBusy(path, last)
+
+
+def read_json(path: str) -> dict:
+    """The dict in a JSON file Tofu is about to change: {} when there is no file or it is damaged. Waits while
+    another program holds the file, then raises OSError: taken for empty, the next save would wipe the rest."""
+    def read():
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+
+    try:
+        data = patient(path, read)
+    except (FileNotFoundError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
 def backup(path: str, bak: str = None) -> str:

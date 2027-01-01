@@ -123,11 +123,9 @@ class EventStore:
         self._lock = threading.Lock()
 
     def _load(self) -> Dict[str, dict]:
-        try:
-            with open(self.path, encoding="utf-8") as f:
-                return json.load(f).get("events") or {}
-        except Exception:
-            return {}
+        """Raises OSError when the file stays in use."""
+        from core import safe_write
+        return safe_write.read_json(self.path).get("events") or {}
 
     def _save(self, events: Dict[str, dict]):
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
@@ -136,7 +134,10 @@ class EventStore:
 
     def all(self) -> Dict[str, dict]:
         with self._lock:
-            return self._load()
+            try:
+                return self._load()
+            except OSError:
+                return {}
 
     def get(self, eid: str) -> Optional[dict]:
         return self.all().get(eid)

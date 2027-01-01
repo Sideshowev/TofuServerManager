@@ -24,7 +24,7 @@ import threading
 import shutil
 from collections import OrderedDict
 from typing import Dict, Iterable, List, Optional, Tuple
-from core import safe_write
+from core import file_lock, safe_write
 
 SECRET_WORDS = {"password", "passwd", "pass", "pw", "secret", "token", "apikey", "adminpw", "rconpw"}
 
@@ -1029,34 +1029,35 @@ def _pending_path(mgr, server_id: str) -> str:
 
 def pending(mgr, server_id: str) -> Dict[str, dict]:
     try:
-        with open(_pending_path(mgr, server_id), encoding="utf-8") as f:
-            return json.load(f)
-    except Exception:
+        return safe_write.read_json(_pending_path(mgr, server_id))
+    except OSError:
         return {}
 
 
 def _queue(mgr, server_id, file_id, changes):
-    data = pending(mgr, server_id)
-    data.setdefault(file_id, {}).update(changes)
     p = _pending_path(mgr, server_id)
     os.makedirs(os.path.dirname(p), exist_ok=True)
-    safe_write.write_text(p, json.dumps(data))
+    with file_lock.held(p):
+        data = safe_write.read_json(p)
+        data.setdefault(file_id, {}).update(changes)
+        safe_write.write_text(p, json.dumps(data))
 
 
 def _unqueue(mgr, server_id, file_id, keys):
     """Forget waiting changes (the value was set back to what the file already has)."""
-    data = pending(mgr, server_id)
-    for k in keys:
-        (data.get(file_id) or {}).pop(k, None)
-    data = {f: c for f, c in data.items() if c}
     p = _pending_path(mgr, server_id)
-    if not data:
-        try:
-            os.remove(p)
-        except OSError:
-            pass
-        return
-    safe_write.write_text(p, json.dumps(data))
+    with file_lock.held(p):
+        data = safe_write.read_json(p)
+        for k in keys:
+            (data.get(file_id) or {}).pop(k, None)
+        data = {f: c for f, c in data.items() if c}
+        if not data:
+            try:
+                os.remove(p)
+            except OSError:
+                pass
+            return
+        safe_write.write_text(p, json.dumps(data))
 
 
 RAW_PREFIX = "__raw__|"        # a whole file typed in Edit as text

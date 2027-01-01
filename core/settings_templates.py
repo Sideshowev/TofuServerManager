@@ -48,11 +48,12 @@ def _path(mgr) -> Path:
 
 
 def _load(mgr) -> List[dict]:
+    from core import safe_write
     try:
-        data = json.loads(_path(mgr).read_text(encoding="utf-8"))
-        return [t for t in data.get("templates", []) if isinstance(t, dict) and t.get("id")]
-    except Exception:
-        return []
+        data = safe_write.read_json(str(_path(mgr)))
+    except OSError:
+        raise TemplateError("The saved templates are in use by another program. Try again in a moment.") from None
+    return [t for t in data.get("templates", []) if isinstance(t, dict) and t.get("id")]
 
 
 def _save(mgr, rows: List[dict]) -> None:

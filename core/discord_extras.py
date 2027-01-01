@@ -32,10 +32,15 @@ class Subscriptions:
         self._lock = threading.Lock()
 
     def _load(self) -> Dict[str, dict]:
+        """Raises OSError when the file stays in use."""
+        from core import safe_write
+        return safe_write.read_json(self.path)
+
+    def _look(self) -> Dict[str, dict]:
+        """To show them: nothing while the file is in use."""
         try:
-            with open(self.path, encoding="utf-8") as f:
-                return json.load(f)
-        except Exception:
+            return self._load()
+        except OSError:
             return {}
 
     def _save(self, d):
@@ -58,7 +63,7 @@ class Subscriptions:
             return on
 
     def who(self, sid: str, kind: str) -> List[int]:
-        return list((self._load().get(sid) or {}).get(kind) or [])
+        return list((self._look().get(sid) or {}).get(kind) or [])
 
     def take_up(self, sid: str) -> List[int]:
         """Everyone waiting for this server to come up (and forget them)."""
@@ -72,7 +77,7 @@ class Subscriptions:
 
     def mine(self, user_id: int) -> Dict[str, List[str]]:
         out: Dict[str, List[str]] = {}
-        for sid, kinds in self._load().items():
+        for sid, kinds in self._look().items():
             for kind, users in kinds.items():
                 if int(user_id) in users:
                     out.setdefault(sid, []).append(kind)
