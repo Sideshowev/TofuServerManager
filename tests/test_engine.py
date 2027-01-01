@@ -11071,7 +11071,11 @@ class Round85BusyMeansNotIdleTests(unittest.TestCase):
     copy or scheduled task, and a server being copied can't be started meanwhile."""
 
     def test_self_update_waits_for_busy_work(self):
-        from core import self_update, schedule_runner
+        from core import ark_cluster, self_update, schedule_runner, server_copy
+        for shared in (server_copy.JOBS, schedule_runner._locks, ark_cluster.POWER):   # work left by other tests
+            p = mock.patch.dict(shared, clear=True)
+            p.start()
+            self.addCleanup(p.stop)
         tmp = make_env([{"id": "a", "name": "A"}])
         m = engine(tmp).manager
         self.assertTrue(self_update.idle_enough(m))

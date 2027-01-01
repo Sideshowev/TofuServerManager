@@ -1060,6 +1060,27 @@ def _unqueue(mgr, server_id, file_id, keys):
         safe_write.write_text(p, json.dumps(data))
 
 
+def _forget(mgr, server_id, done):
+    """Drop the waiting changes that were just dealt with. One that was changed again meanwhile stays."""
+    p = _pending_path(mgr, server_id)
+    with file_lock.held(p):
+        data = safe_write.read_json(p)
+        for file_id, changes in done.items():
+            left = {k: v for k, v in (data.get(file_id) or {}).items()
+                    if k not in changes or changes[k] != v}
+            if left:
+                data[file_id] = left
+            else:
+                data.pop(file_id, None)
+        if data:
+            safe_write.write_text(p, json.dumps(data))
+            return
+        try:
+            safe_write.patient(p, lambda: os.remove(p))
+        except FileNotFoundError:
+            pass
+
+
 RAW_PREFIX = "__raw__|"        # a whole file typed in Edit as text
 INI_PREFIX = "__ini__|"        # INI keys from other tools (ARK cluster rules): __ini__|section|path
 
@@ -1142,14 +1163,11 @@ def apply_pending(mgr, server_id: str) -> List[str]:
                     notes.append("couldn't apply waiting changes to %s: %s" % (file_id, e))
     finally:
         _FLUSH.on = False
-    p = _pending_path(mgr, server_id)
     try:
-        if keep:
-            safe_write.write_text(p, json.dumps(keep))
-        else:
-            os.remove(p)
-    except OSError:
-        pass
+        _forget(mgr, server_id, {f: c for f, c in data.items() if f not in keep})
+    except OSError as e:
+        notes.append("couldn't clear the list of waiting changes (%s) - they may be put in again at the "
+                     "next start" % e)
     return notes
 
 
