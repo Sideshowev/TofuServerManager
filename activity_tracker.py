@@ -55,18 +55,28 @@ class ActivityTracker:
 
     # ── persistence ───────────────────────────────────────
     def _load_activity_data(self):
-        if self.activity_log_path.exists():
-            try:
-                data = json.loads(self.activity_log_path.read_text(encoding="utf-8"))
-                for sid, dates in data.get("servers", {}).items():
-                    rec = ActivityRecord(sid)
-                    rec.dates = dates
-                    self.records[sid] = rec
-                self._offsets = {k: tuple(v) for k, v in (data.get("_offsets") or {}).items()}
-            except Exception as e:
-                print(f"[WARN] Failed to load activity data: {e}")
+        """Read the history. While its file is in use nothing is known and nothing is saved
+        over it (_loaded is False)."""
+        from core import safe_write
+        self._loaded = False
+        try:
+            data = safe_write.read_json(str(self.activity_log_path))
+        except OSError as e:
+            print(f"[WARN] The play history is in use, trying again in a moment: {e}")
+            return
+        self._loaded = True
+        try:
+            for sid, dates in data.get("servers", {}).items():
+                rec = ActivityRecord(sid)
+                rec.dates = dates
+                self.records[sid] = rec
+            self._offsets = {k: tuple(v) for k, v in (data.get("_offsets") or {}).items()}
+        except Exception as e:
+            print(f"[WARN] Failed to load activity data: {e}")
 
     def _save_activity_data(self):
+        if not self._loaded:
+            return          # the history couldn't be read yet: don't save over it
         try:
             data = {"servers": {sid: r.dates for sid, r in self.records.items()},
                     "_offsets": {k: list(v) for k, v in self._offsets.items()}}
@@ -166,6 +176,10 @@ class ActivityTracker:
 
     def poll_once(self):
         with self._lock:
+            if not self._loaded:
+                self._load_activity_data()
+                if not self._loaded:
+                    return False
             changed = False
             for srv in self._load_servers_config():
                 if not srv.get("id"):
