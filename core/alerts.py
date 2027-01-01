@@ -8,7 +8,9 @@ Runs in the background agent. Alerts go to Discord in one of two ways:
 Settings (settings.json):
   alerts_enabled      True/False (default True)
   alert_webhook_url   Discord webhook (stored encrypted)
-  alert_events        list of: crash, gave_up, update_failed, backup_failed, ram, disk
+  alert_push_urls     more places, one per line: ntfy, Telegram, Slack, Home Assistant... (core.alert_targets)
+  alert_email_to ...  email through a mail server (core.alert_email)
+  alert_events        list of: crash, gave_up, frozen, update_failed, backup_failed, ram, disk
   alert_ram_percent   whole-PC RAM use that triggers an alert (default 90)
   alert_disk_gb       free space on a server's drive that triggers an alert (default 5)
 Per server: ``ramAlertMB`` alerts when that server alone uses more.
@@ -27,17 +29,22 @@ import time
 import urllib.request
 from typing import Callable, Dict, Optional
 
-ALL_EVENTS = ("crash", "gave_up", "update_failed", "backup_failed", "ram", "disk")
+ALL_EVENTS = ("crash", "gave_up", "frozen", "start_failed", "update_failed", "backup_failed", "ram", "disk")
+# the events there were before "frozen": a saved list with all of these ticked gets new ones too
+_FIRST_EVENTS = ("crash", "gave_up", "update_failed", "backup_failed", "ram", "disk")
 EVENT_LABELS = {
     "crash": "A server crashed",
     "gave_up": "A server keeps crashing (auto-restart gave up)",
+    "frozen": "A server stopped responding (still running but frozen)",
+    "start_failed": "A restart couldn't start the server again",
     "update_failed": "A game update failed",
     "backup_failed": "A backup failed",
     "ram": "RAM is running high",
     "disk": "Disk space is low",
 }
-COOLDOWN = {"crash": 600, "gave_up": 60, "update_failed": 1800, "backup_failed": 3600,
+COOLDOWN = {"crash": 600, "gave_up": 60, "start_failed": 300, "frozen": 3600, "update_failed": 1800, "backup_failed": 3600,
             "ram": 3600, "disk": 6 * 3600, "test": 0}
+RETRY_AFTER_FAILURE = 60      # seconds before an alert that reached nobody may be sent again
 COLORS = {"error": 0xEF4444, "warn": 0xF59E0B, "info": 0xE6C87E}
 WEBHOOK_PREFIXES = ("https://discord.com/api/webhooks/", "https://discordapp.com/api/webhooks/",
                     "https://ptb.discord.com/api/webhooks/", "https://canary.discord.com/api/webhooks/")
@@ -68,8 +75,10 @@ class AlertCenter:
     def enabled(self, kind: str) -> bool:
         if self._setting("alerts_enabled", True) is False:
             return False
-        events = self._setting("alert_events", list(ALL_EVENTS))
-        return kind == "test" or kind in (events or [])
+        events = list(self._setting("alert_events", list(ALL_EVENTS)) or [])
+        if kind in ALL_EVENTS and kind not in _FIRST_EVENTS and set(_FIRST_EVENTS) <= set(events):
+            return True       # added after the list was saved, and nothing was ever unticked
+        return kind == "test" or kind in events
 
     # -- sending ----------------------------------------------------------------
     def notify(self, kind: str, server_id: Optional[str], title: str, text: str = "",
@@ -89,13 +98,23 @@ class AlertCenter:
 
         def go():
             try:
-                self._deliver(title, text, color, server_id=server_id, kind=kind)
-            except TypeError:       # a replacement _deliver that only takes the basics
-                self._deliver(title, text, color)
+                try:
+                    ok = self._deliver(title, text, color, server_id=server_id, kind=kind)
+                except TypeError:       # a replacement _deliver that only takes the basics
+                    ok = self._deliver(title, text, color)
+            except Exception as e:      # noqa: BLE001 - never let an alert take the agent down
+                self.log(f"[WARN] alert failed: {e}")
+                ok = False
+            if ok is False and self._has_target():
+                # nobody got it (Discord down, network out): don't let the cooldown
+                # swallow the next one - it may be sent again after a minute
+                with self._lock:
+                    if self._last.get(key) == now:
+                        self._last[key] = now - COOLDOWN.get(kind, 600) + RETRY_AFTER_FAILURE
         threading.Thread(target=go, daemon=True, name="alert").start()
         return True
 
-    def _deliver(self, title: str, text: str, color: int, server_id=None, kind=None) -> bool:
+    def _deliver(self, title: str, text: str, color: int, server_id=None, kind=None, push=True) -> bool:
         ok = False
         if self.bot_sender is not None:
             try:
@@ -109,9 +128,55 @@ class AlertCenter:
             url = self._webhook_url()
             if url:
                 ok = self.post_webhook(url, title, text, color)
+        if push:
+            ok = any(self._push(title, text, color, server_id, kind).values()) or ok
         if not ok:
             self.log(f"[ALERT] {title} - {text}" if text else f"[ALERT] {title}")
         return ok
+
+    def _has_target(self) -> bool:
+        """Is there anywhere an alert is meant to go (bot, webhook, push addresses)?"""
+        try:
+            return bool(self.bot_sender is not None or self._webhook_url() or self.push_urls()
+                        or self.email_config())
+        except Exception:
+            return False
+
+    def push_urls(self) -> list:
+        from core import alert_targets
+        try:
+            return alert_targets.parse(self._setting("alert_push_urls", "") or "")
+        except ValueError as e:
+            self.log(f"[WARN] alert addresses: {e}")
+            return []
+
+    def email_config(self):
+        from core import alert_email
+        try:
+            return alert_email.read(self._setting)
+        except Exception:
+            return None
+
+    def _push(self, title, text, color, server_id=None, kind=None) -> dict:
+        """Send to every extra place (phone, Slack, Home Assistant...); {description: sent?}."""
+        from core import alert_targets
+        level = next((k for k, v in COLORS.items() if v == color), "info")
+        server = ""
+        if server_id:
+            try:
+                server = (self.mgr.get_server(server_id) or {}).get("name", server_id)
+            except Exception:
+                server = str(server_id)
+        out = {}
+        for url in self.push_urls():
+            out[alert_targets.describe(url)] = alert_targets.send(
+                url, title, text, level=level, event=kind or "", server=server, log=self.log)
+        cfg = self.email_config()
+        if cfg:
+            from core import alert_email
+            out[alert_email.describe(cfg)] = alert_email.send(cfg, title, text, level=level,
+                                                              server=server, log=self.log)
+        return out
 
     def _webhook_url(self) -> str:
         url = self._setting("alert_webhook_url", "") or ""
@@ -134,12 +199,24 @@ class AlertCenter:
     def test(self) -> dict:
         has_bot = self.bot_sender is not None
         has_hook = bool(self._webhook_url())
-        if not (has_bot or has_hook):
-            return {"sent": False, "reason": "No Discord bot is running and no webhook URL is set."}
-        ok = self._deliver("Tofu test alert", "Alerts are working. You'll get a message like this "
-                           "when a server crashes, an update or backup fails, or RAM/disk runs low.",
-                           COLORS["info"])
-        return {"sent": ok, "via": "bot" if has_bot else "webhook"}
+        extra = self.push_urls() or self.email_config()
+        if not (has_bot or has_hook or extra):
+            return {"sent": False, "reason": "No Discord bot is running and no webhook URL, email or other "
+                                             "address is set."}
+        title = "Tofu test alert"
+        text = ("Alerts are working. You'll get a message like this when a server crashes, an update "
+                "or backup fails, or RAM/disk runs low.")
+        ok = False
+        if has_bot or has_hook:
+            ok = self._deliver(title, text, COLORS["info"], push=False)
+        pushed = self._push(title, text, COLORS["info"], None, "test")
+        failed = [d for d, sent in pushed.items() if not sent]
+        result = {"sent": ok or any(pushed.values()),
+                  "via": "bot" if has_bot else "webhook" if has_hook else "other",
+                  "places": [{"place": d, "sent": sent} for d, sent in pushed.items()]}
+        if failed:
+            result["reason"] = "Not sent to: " + ", ".join(failed) + ". Check those addresses."
+        return result
 
     # -- events from ServerManager ---------------------------------------------------
     def on_event(self, event: str, server_id: str, info: dict):
@@ -161,6 +238,10 @@ class AlertCenter:
                    f"It crashed {info.get('restarts')} times in a row, so auto-restart is paused. " \
                    "Start it again from Tofu once it's fixed."
             self.notify("gave_up", server_id, f"\U0001F6D1 {name} keeps crashing", text)
+        elif event == "start_failed":
+            self.notify("start_failed", server_id, f"\U0001F6D1 {name} is down",
+                        "Tofu stopped it to restart it, but it couldn't start again: "
+                        f"{str(info.get('error') or '')[:1200]}\nStart it from Tofu once that's fixed.")
         elif event == "update_failed":
             self.notify("update_failed", server_id, f"⚠️ Update failed: {name}",
                         str(info.get("error") or "")[:1500], level="warn")

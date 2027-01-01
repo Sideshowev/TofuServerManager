@@ -20,6 +20,7 @@ import string
 from typing import Dict, Optional
 
 from core.port_plan import PAL, CONAN_GAME, key_for
+from core import safe_write
 
 GUS = "ShooterGame/Saved/Config/WindowsServer/GameUserSettings.ini"
 SUPPORTED = {
@@ -115,10 +116,7 @@ def be_write(srv: dict, values: Dict[str, str]):
                 break
         else:
             lines.append("%s %s" % (key, val))
-    tmp = p + ".tmp"
-    with open(tmp, "w", encoding="utf-8", newline="\n") as f:
-        f.write("\n".join(lines) + "\n")
-    os.replace(tmp, p)
+    safe_write.write_text(p, "\n".join(lines) + "\n")
 
 
 # --------------------------------------------------------------------------- #

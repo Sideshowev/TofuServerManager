@@ -71,6 +71,7 @@ _log_max_age_hours = 24
 _show_address = False
 _last_log_purge = 0.0
 _grid_messages = {}          # message id -> [server ids]
+_msg_parts = {}              # message id -> {"kind": "grid" | "ark", "cid": cluster id, "label": text above}
 _header_msg_id = None
 _cooldown = L.Cooldowns(20)
 _listener_added = False
@@ -348,6 +349,8 @@ async def _start(interaction, sid):
     status = result.get("status")
     if status in ("already_running", "already_starting"):
         return "**%s** is already running." % name
+    if status == "cancelled":
+        return "⏹ **%s** wasn't started: someone pressed Stop while it was getting ready." % name
     msg = ("⬇ Updating **%s** first - it starts when the update is done." % name if status == "updating"
            else "▶ Starting **%s**." % name)
     await _send_log(interaction.client, "▶ %s started **%s**." % (user.mention, name))
@@ -423,10 +426,17 @@ async def _stop_or_restart(interaction, sid, restart=False):
 # --------------------------------------------------------------------------- #
 # crash alert buttons, game nights, "ping me"
 # --------------------------------------------------------------------------- #
+def _crash_ids(sid):
+    """Fixed button ids, so the buttons on an old crash alert still work after the bot restarts."""
+    sid = str(sid)[:80]
+    return "tofu:crash:restart:" + sid, "tofu:crash:log:" + sid
+
+
 def _crash_view(sid):
     view = discord.ui.View(timeout=None)
-    r = discord.ui.Button(style=discord.ButtonStyle.primary, label="Restart it")
-    lg = discord.ui.Button(style=discord.ButtonStyle.secondary, label="Show log")
+    rid, lid = _crash_ids(sid)
+    r = discord.ui.Button(style=discord.ButtonStyle.primary, label="Restart it", custom_id=rid)
+    lg = discord.ui.Button(style=discord.ButtonStyle.secondary, label="Show log", custom_id=lid)
 
     async def restart_cb(interaction):
         await interaction.response.defer(ephemeral=True, thinking=True)
@@ -442,6 +452,26 @@ def _crash_view(sid):
     view.add_item(r)
     view.add_item(lg)
     return view
+
+
+def _keep_crash_buttons(client, mgr):
+    """Make the Restart it / Show log buttons on crash alerts posted before this start work again."""
+    try:
+        servers = mgr.load_servers() or []
+    except Exception as e:
+        print("[WARN] Discord: crash alert buttons not set up: %s" % e)
+        return 0
+    n = 0
+    for srv in servers:
+        sid = srv.get("id") if isinstance(srv, dict) else None
+        if not sid:
+            continue
+        try:
+            client.add_view(_crash_view(sid))
+            n += 1
+        except Exception:
+            pass
+    return n
 
 
 async def _log_message(sid, lines=30):
@@ -498,6 +528,44 @@ async def _event_channel(client, fallback=None):
     return fallback
 
 
+async def _event_wake(client, mgr, ev):
+    """Start a game night's server 10 minutes before - under the same rules as /start:
+    not once the server is hidden from Discord, and not past the running-server limit."""
+    sid = ev.get("server_id")
+    if not sid:
+        return None
+    name = ev.get("server_name") or sid
+    srv = mgr.get_server(sid)
+    if not srv or srv.get("discordVisible", True) is False:
+        return None
+    st, statuses = await _status_of(mgr, sid)
+    if not st or st.get("isRunning") or st.get("state") in L.BUSY:
+        return None
+    limit = int(_opt("max_running", 0) or 0)
+    if L.too_many_running(statuses, limit):
+        text = ("⚠ Didn't start **%s** for game night \"%s\": %d servers are already running, "
+                "which is the limit." % (name, ev["title"], limit))
+        await _send_log(client, text)
+        return text
+    try:
+        await asyncio.to_thread(mgr.start_server, sid, "discord:event")
+        text = "▶ Starting **%s** for game night \"%s\"." % (name, ev["title"])
+    except Exception as e:
+        text = "❌ Couldn't start **%s** for \"%s\": %s" % (name, ev["title"], e)
+    await _send_log(client, text)
+    return text
+
+
+def _event_auto_start(user, srv, wanted: bool):
+    """Only someone who may start servers can plan a game night that starts one."""
+    if not srv or not wanted:
+        return False, ""
+    if not _can_start(user):
+        return False, " It won't start **%s** by itself: you don't have a role that can start servers." % (
+            srv.get("name") or srv.get("id"))
+    return True, ""
+
+
 async def _event_loop(client):
     """Every 30 s: reminders, waking servers and "starting now" for game nights."""
     events, _s = _stores()
@@ -516,18 +584,8 @@ async def _event_loop(client):
                               allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False))
             for ev in due["wake"]:
                 events.update(ev["id"], woke=True)
-                sid = ev.get("server_id")
-                if not sid or mgr is None:
-                    continue
-                st, _all = await _status_of(mgr, sid)
-                if st and not st.get("isRunning") and st.get("state") not in L.BUSY:
-                    try:
-                        await asyncio.to_thread(mgr.start_server, sid, "discord:event")
-                        await _send_log(client, "▶ Starting **%s** for game night \"%s\"." %
-                                        (ev.get("server_name") or sid, ev["title"]))
-                    except Exception as e:
-                        await _send_log(client, "❌ Couldn't start **%s** for \"%s\": %s" %
-                                        (ev.get("server_name") or sid, ev["title"], e))
+                if mgr is not None:
+                    await _event_wake(client, mgr, ev)
             for ev in due["announce"]:
                 events.update(ev["id"], announced=True)
                 ch = await _fetch_channel(client, ev.get("channel")) or await _event_channel(client)
@@ -551,6 +609,8 @@ def _restore_view(sid, backups):
         label = b["name"][:-4] if b["name"].endswith(".zip") else b["name"]
         if b.get("location") == "copy":
             label += " (other PC)"
+        if b.get("note"):
+            label += " - " + b["note"]
         btn = discord.ui.Button(style=discord.ButtonStyle.danger, label=("Restore " + label)[:80])
         path = b["path"]
 
@@ -621,11 +681,72 @@ async def _notify_changes(client, prev_up, statuses, prev_players, snap, names):
 # --------------------------------------------------------------------------- #
 # the panel
 # --------------------------------------------------------------------------- #
+def _local_manager():
+    """This PC's own manager (the ARK cluster tools work on it, not on linked PCs)."""
+    return getattr(_app_instance, "manager", None) if _app_instance is not None else None
+
+
+def _ark_mode():
+    return L.ark_mode(_opt("ark_section", "compact"))
+
+
+def _cluster_of(mgr):
+    """status -> its ARK cluster's id, or None for every other server (and for all of them in "mixed")."""
+    mixed = _ark_mode() == "mixed"
+
+    def of(st):
+        if mixed:
+            return None
+        try:
+            return (mgr.get_server(st["id"]) or {}).get("clusterId") or None
+        except Exception:
+            return None
+    return of
+
+
+def _panel_parts(mgr, statuses):
+    """The panel's button messages in order: the other servers first, then each ARK cluster in a block
+    of its own. [{"kind": "grid" | "ark", "cid", "label": text above the buttons, "servers": [...]}]"""
+    groups = L.panel_groups(statuses, _cluster_of(mgr))
+    many = len(groups["clusters"]) > 1
+    parts = [{"kind": "grid", "cid": None, "label": None, "servers": c} for c in _chunk(groups["others"])]
+    for cid, maps in groups["clusters"]:
+        if _ark_mode() == "compact":
+            parts.append({"kind": "ark", "cid": cid, "label": L.ark_title(cid, many), "servers": maps})
+        else:
+            for n, c in enumerate(_chunk(maps)):
+                parts.append({"kind": "grid", "cid": cid, "label": L.ark_title(cid, many) if n == 0 else None,
+                              "servers": c})
+    return parts
+
+
+def _part_view(part):
+    if part.get("kind") == "ark":
+        return _build_ark_view(part.get("cid") or "", part["servers"])
+    return _build_grid_view(part["servers"])
+
+
+def _status_lines(mgr, statuses):
+    """The status list: the other servers, then each ARK cluster under one line of its own. In the
+    compact layout a map that is simply off gets no line - it is in the cluster's menu."""
+    groups = L.panel_groups(statuses, _cluster_of(mgr))
+    lines = list(status_lines(mgr, groups["others"], _show_address))
+    many = len(groups["clusters"]) > 1
+    for cid, maps in groups["clusters"]:
+        if lines:
+            lines.append("")
+        lines.append(L.ark_summary(maps, cid, many))
+        lines += status_lines(mgr, L.ark_listed(maps) if _ark_mode() == "compact" else maps, _show_address)
+    return lines, bool(groups["clusters"])
+
+
 def _status_embed(mgr, statuses):
-    lines = status_lines(mgr, statuses, _show_address)
+    lines, has_ark = _status_lines(mgr, statuses)
     embed = discord.Embed(title="Tofu servers", description="\n".join(lines)[:4000] or "No servers yet.",
                           color=0xE6C87E, timestamp=datetime.now(timezone.utc))
-    embed.set_footer(text="Press a button to start a server · /help for commands")
+    embed.set_footer(text=("Press a button to start a server, or pick an ARK map from its menu · /help for commands"
+                           if has_ark and _ark_mode() == "compact"
+                           else "Press a button to start a server · /help for commands"))
     return embed
 
 
@@ -646,6 +767,140 @@ def _build_grid_view(servers):
     for i, st in enumerate(servers):
         view.add_item(_make_button(st, i // ROW_SIZE))
     return view
+
+
+def _build_ark_view(cid, maps):
+    """One ARK cluster in one message: a menu of its maps, and Start ARK / Stop ARK for all of them."""
+    view = discord.ui.View(timeout=None)
+    key = str(cid)[:60]
+    menus = L.ark_menus(maps)
+    for n, chunk in enumerate(menus):
+        options = []
+        for st in chunk:
+            label, desc, emoji = L.map_option(st)
+            options.append(discord.SelectOption(label=label, value=str(st["id"])[:100], description=desc[:100],
+                                                emoji=emoji))
+        sel = discord.ui.Select(custom_id="tofu:arkpick:%s:%d" % (key, n), min_values=1, max_values=1,
+                                placeholder=L.ark_menu_hint(chunk, n, len(menus)), options=options, row=n)
+
+        async def picked(interaction, sel=sel):
+            values = list(getattr(sel, "values", None) or (getattr(interaction, "data", None) or {}).get("values")
+                          or [])
+            if not values:
+                return
+            await _on_button(interaction, values[0])          # the same as that map's button
+            await _refresh_message(interaction.message, get_server_manager())   # and the menu lets go of the pick
+        sel.callback = picked
+        view.add_item(sel)
+    spec = L.ark_buttons(maps)
+    start = discord.ui.Button(style=discord.ButtonStyle.success, label=spec["start"][0], disabled=spec["start"][1],
+                              custom_id="tofu:arkstart:" + key, row=len(menus))
+    stop = discord.ui.Button(style=discord.ButtonStyle.danger, label=spec["stop"][0], disabled=spec["stop"][1],
+                             custom_id="tofu:arkstop:" + key, row=len(menus))
+
+    async def start_cb(interaction):
+        await _on_ark_start(interaction, cid)
+
+    async def stop_cb(interaction):
+        await _on_ark_stop(interaction, cid)
+    start.callback, stop.callback = start_cb, stop_cb
+    view.add_item(start)
+    view.add_item(stop)
+    return view
+
+
+async def _ark_maps(mgr, cid):
+    """(the cluster's maps as statuses, every status)."""
+    statuses = await asyncio.to_thread(mgr.get_all_statuses)
+    return [s for s in statuses if ((mgr.get_server(s["id"]) or {}).get("clusterId") or None) == cid], statuses
+
+
+async def _ark_start(interaction, cid):
+    """Start every stopped map of the cluster, one at a time. Returns the text to show."""
+    mgr = get_server_manager()
+    user = interaction.user
+    if not _can_start(user):
+        return "⚠ You don't have a role that can start servers."
+    maps, statuses = await _ark_maps(mgr, cid)
+    if not maps:
+        return "That ARK cluster no longer exists."
+    off = [m for m in maps if not m.get("isRunning") and m.get("state") not in L.BUSY]
+    if not off:
+        return "Every ARK map is already running or getting ready."
+    if not _is_admin(user):
+        left = _cooldown.remaining(user.id)
+        if left:
+            return "⏳ Give it %d more seconds before starting another server." % int(left + 0.99)
+        no = L.ark_start_refusal(maps, statuses, int(_opt("max_running", 0) or 0))
+        if no:
+            return no
+    _cooldown.hit(user.id)
+    try:
+        from core import ark_cluster
+        res = await asyncio.to_thread(ark_cluster.power, _local_manager(), maps[0]["id"], "start", _who(user))
+    except Exception as e:
+        return "❌ Couldn't start the ARK maps: %s" % e
+    n = int(res.get("maps") or 0)
+    if not n:
+        return res.get("note") or "Every ARK map is already running."
+    await _send_log(interaction.client, "▶ %s started the ARK cluster (%d map%s, one at a time)."
+                    % (user.mention, n, "" if n == 1 else "s"))
+    return ("▶ Starting %d ARK map%s, one at a time. Each one starts once the one before it has loaded - the "
+            "panel shows them as they come up." % (n, "" if n == 1 else "s"))
+
+
+async def _ark_stop(interaction, cid):
+    """Stop every running map of the cluster (admins). Returns the text to show."""
+    mgr = get_server_manager()
+    user = interaction.user
+    if not _is_admin(user):
+        return "⚠ Only admins can stop servers."
+    maps, _statuses = await _ark_maps(mgr, cid)
+    if not [m for m in maps if m.get("isRunning")]:
+        return "No ARK map is running."
+    try:
+        from core import ark_cluster
+        res = await asyncio.to_thread(ark_cluster.power, _local_manager(), maps[0]["id"], "stop", _who(user))
+    except Exception as e:
+        return "❌ Couldn't stop the ARK maps: %s" % e
+    n = int(res.get("maps") or 0)
+    if not n:
+        return res.get("note") or "No ARK map is running."
+    await _send_log(interaction.client, "⏹ %s stopped the ARK cluster (%d map%s)."
+                    % (user.mention, n, "" if n == 1 else "s"))
+    return "⏹ Warning the players, then stopping %d ARK map%s." % (n, "" if n == 1 else "s")
+
+
+async def _on_ark_start(interaction, cid):
+    mgr = get_server_manager()
+    if mgr is None:
+        await interaction.response.send_message("Tofu isn't ready yet - try again in a minute.", ephemeral=True)
+        return
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    await interaction.followup.send(await _ark_start(interaction, cid), ephemeral=True)
+    await _refresh_message(interaction.message, mgr)
+
+
+async def _on_ark_stop(interaction, cid):
+    mgr = get_server_manager()
+    if mgr is None:
+        await interaction.response.send_message("Tofu isn't ready yet - try again in a minute.", ephemeral=True)
+        return
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    if not _is_admin(interaction.user):
+        await interaction.followup.send("⚠ Only admins can stop servers.", ephemeral=True)
+        return
+    maps, _statuses = await _ark_maps(mgr, cid)
+    up = [m for m in maps if m.get("isRunning")]
+    if not up:
+        await interaction.followup.send("No ARK map is running.", ephemeral=True)
+        return
+    playing = sum(int(m.get("playerCount") or 0) for m in up)
+    await interaction.followup.send(
+        "Stop all %d running ARK map%s? %s Players get a warning first."
+        % (len(up), "" if len(up) == 1 else "s",
+           "%d playing right now." % playing if playing else "Nobody is playing."),
+        view=_ConfirmArkStop(cid, playing), ephemeral=True)
 
 
 async def _on_button(interaction, sid):
@@ -701,8 +956,23 @@ if discord is not None:
             b.callback, r.callback = stop_cb, restart_cb
             self.add_item(b)
             self.add_item(r)
+
+    class _ConfirmArkStop(discord.ui.View):
+        """Admins confirm stopping the whole ARK cluster."""
+
+        def __init__(self, cid, playing):
+            super().__init__(timeout=60)
+            b = discord.ui.Button(style=discord.ButtonStyle.danger,
+                                  label="Stop them (%s playing)" % playing if playing else "Stop them")
+
+            async def stop_cb(interaction):
+                await interaction.response.defer(ephemeral=True, thinking=True)
+                await interaction.followup.send(await _ark_stop(interaction, cid), ephemeral=True)
+                self.stop()
+            b.callback = stop_cb
+            self.add_item(b)
 else:
-    _ConfirmStop = _ConfirmStopBase
+    _ConfirmStop = _ConfirmArkStop = _ConfirmStopBase
 
 
 def _chunk(statuses):
@@ -718,7 +988,8 @@ async def _refresh_message(message, mgr):
     ordered = [by_id[i] for i in ids if i in by_id]
     if ordered:
         try:
-            await message.edit(view=_build_grid_view(ordered))
+            part = dict(_msg_parts.get(getattr(message, "id", None)) or {"kind": "grid"}, servers=ordered)
+            await message.edit(view=_part_view(part))
         except Exception:
             pass
 
@@ -731,8 +1002,11 @@ def _panel_file():
 
 def _save_panel(channel_id):
     try:
+        def row(mid, ids):
+            part = _msg_parts.get(mid) or {}
+            return [mid, ids, part.get("kind") or "grid", part.get("cid"), part.get("label")]
         _panel_file().write_text(json.dumps({"channel": channel_id, "header": _header_msg_id,
-                                             "grids": [[mid, ids] for mid, ids in _grid_messages.items()]}),
+                                             "grids": [row(mid, ids) for mid, ids in _grid_messages.items()]}),
                                  encoding="utf-8")
     except Exception:
         pass
@@ -745,22 +1019,30 @@ async def _reuse_panel(channel, mgr, statuses) -> bool:
         saved = json.loads(_panel_file().read_text(encoding="utf-8"))
     except Exception:
         return False
-    chunks = _chunk(statuses)
+    parts = _panel_parts(mgr, statuses)
     grids = saved.get("grids") or []
-    if saved.get("channel") != channel.id or not saved.get("header") or len(grids) != len(chunks):
+    if saved.get("channel") != channel.id or not saved.get("header") or len(grids) != len(parts):
+        return False
+    # the same blocks in the same order (a panel saved before 1.1.8 has plain button blocks only)
+    was = [((g[2] if len(g) > 2 else None) or "grid", g[3] if len(g) > 3 else None, g[4] if len(g) > 4 else None)
+           for g in grids]
+    if was != [(p["kind"], p["cid"], p["label"]) for p in parts]:
         return False
     try:
         header = await channel.fetch_message(int(saved["header"]))
-        msgs = [await channel.fetch_message(int(mid)) for mid, _ids in grids]
+        msgs = [await channel.fetch_message(int(g[0])) for g in grids]
         await header.edit(content=None, embed=_status_embed(mgr, statuses))
         _grid_messages.clear()
-        for msg, chunk in zip(msgs, chunks):
-            await msg.edit(view=_build_grid_view(chunk))
-            _grid_messages[msg.id] = [s["id"] for s in chunk]
+        _msg_parts.clear()
+        for msg, part in zip(msgs, parts):
+            await msg.edit(content=part["label"], view=_part_view(part))
+            _grid_messages[msg.id] = [s["id"] for s in part["servers"]]
+            _msg_parts[msg.id] = {"kind": part["kind"], "cid": part["cid"], "label": part["label"]}
         _header_msg_id = header.id
         return True
     except Exception:
         _grid_messages.clear()
+        _msg_parts.clear()
         return False
 
 
@@ -772,15 +1054,17 @@ async def _build_control_panel(client, channel, mgr):
         return
     await _purge_own_messages(channel, client)
     _grid_messages.clear()
+    _msg_parts.clear()
     try:
         _header_msg_id = (await channel.send(embed=_status_embed(mgr, statuses))).id
     except Exception as e:
         print("[WARN] could not post the status embed: " + str(e))
         _header_msg_id = None
-    for chunk in _chunk(statuses):
+    for part in _panel_parts(mgr, statuses):
         try:
-            msg = await channel.send(view=_build_grid_view(chunk))
-            _grid_messages[msg.id] = [s["id"] for s in chunk]
+            msg = await channel.send(content=part["label"], view=_part_view(part))
+            _grid_messages[msg.id] = [s["id"] for s in part["servers"]]
+            _msg_parts[msg.id] = {"kind": part["kind"], "cid": part["cid"], "label": part["label"]}
         except Exception as e:
             print("[WARN] could not post control panel buttons: " + str(e))
     _save_panel(channel.id)
@@ -822,7 +1106,7 @@ async def _keep_fresh(client, channel, mgr):
             if key == last:
                 continue
             shown = [i for ids in _grid_messages.values() for i in ids]
-            if last is not None and shown != [s["id"] for s in statuses]:
+            if last is not None and shown != [s["id"] for p in _panel_parts(mgr, statuses) for s in p["servers"]]:
                 await _build_control_panel(client, channel, mgr)    # servers added / removed / renamed order
                 last = key
                 continue
@@ -997,6 +1281,8 @@ def _setup_commands(client):
         try:
             if everywhere:
                 sids = await asyncio.to_thread(PA.same_game, mgr, srv["id"])
+                # only servers shown on Discord: hidden ones are managed in Tofu itself
+                sids = [s for s in sids if (mgr.get_server(s) or {}).get("discordVisible", True) is not False]
                 res = await asyncio.to_thread(PA.change_many, mgr, sids, lst, action, player, reason, by)
                 text = "\n".join(("✓ " + r["text"]) if "text" in r else ("⚠ " + r.get("error", "")) for r in
                                   res.values())
@@ -1117,6 +1403,7 @@ def _setup_commands(client):
                 return
         events, _s = _stores()
         ch = await _event_channel(interaction.client, interaction.channel)
+        start_server, start_note = _event_auto_start(interaction.user, srv, start_server)
         try:
             ev = events.create(title, ts, interaction.user.id, getattr(interaction.user, "display_name", None) or
                                str(interaction.user), getattr(ch, "id", 0) or 0,
@@ -1135,8 +1422,9 @@ def _setup_commands(client):
             events.cancel(ev["id"])
             await interaction.followup.send("Couldn't post the event: %s" % e, ephemeral=True)
             return
-        await interaction.followup.send("✅ Posted in %s for %s - you're signed up." %
-                                        (getattr(ch, "mention", "#events"), EV.stamp(ts, "F")), ephemeral=True)
+        await interaction.followup.send("✅ Posted in %s for %s - you're signed up.%s" %
+                                        (getattr(ch, "mention", "#events"), EV.stamp(ts, "F"), start_note),
+                                        ephemeral=True)
 
     async def event_ac(interaction, current: str):
         events, _s = _stores()
@@ -1299,11 +1587,16 @@ def _setup_commands(client):
                            alert_channel="Crashes and problems", event_channel="Game nights",
                            admin_role="Can stop/restart servers and use admin commands",
                            start_role="Only this role may start servers (leave out = everyone)",
-                           show_address="Show the public join address in Discord")
+                           show_address="Show the public join address in Discord",
+                           ark_section="How the ARK cluster's maps show on the panel")
+    @app_commands.choices(ark_section=[app_commands.Choice(name=n, value=v) for n, v in (
+        ("One ARK block: a menu of the maps, Start ARK and Stop ARK", "compact"),
+        ("A button for every map, in an ARK block of their own", "buttons"),
+        ("A button for every map, between the other servers (as before)", "mixed"))])
     async def setup_cmd(interaction, panel_channel: discord.TextChannel = None,
                         activity_channel: discord.TextChannel = None, alert_channel: discord.TextChannel = None,
                         event_channel: discord.TextChannel = None, admin_role: discord.Role = None,
-                        start_role: discord.Role = None, show_address: bool = None):
+                        start_role: discord.Role = None, show_address: bool = None, ark_section: str = None):
         await interaction.response.defer(ephemeral=True)
         if not await admin_only(interaction):
             return
@@ -1319,11 +1612,14 @@ def _setup_commands(client):
             vals["start_role_ids"] = [start_role.id]
         if show_address is not None:
             vals["show_join_address"] = bool(show_address)
+        if ark_section is not None:
+            vals["ark_section"] = L.ark_mode(getattr(ark_section, "value", ark_section))
         setup = await asyncio.to_thread(X.save_setup, mgr, **vals) if vals else X.setup_values(mgr)
         _apply_config(X.merged_config(_raw_config, setup))
         text = X.setup_summary(_cfg)
-        if "channel_id" in vals:
-            text += "\n\nMoving the control panel - give me a moment."
+        if "channel_id" in vals or "ark_section" in vals:
+            text += "\n\n%s the control panel - give me a moment." % ("Moving" if "channel_id" in vals
+                                                                      else "Putting up")
             ch = await _fetch_channel(interaction.client, _ui_channel_id)
             if ch is not None:
                 try:
@@ -1447,6 +1743,7 @@ def _make_client(token):
                     except Exception:
                         pass
             client.loop.create_task(_event_loop(client))
+            _keep_crash_buttons(client, mgr)
 
     @client.event
     async def on_guild_join(guild):

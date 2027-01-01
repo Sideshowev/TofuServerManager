@@ -82,20 +82,37 @@ def rough_capacity(hw: dict) -> str:
     return "room for lots of servers at once, even an ARK cluster."
 
 
+def _kind(opts: str) -> str:
+    o = (opts or "").lower()
+    if "removable" in o:
+        return "removable"
+    if "remote" in o:
+        return "network"
+    return "fixed"
+
+
+def _partitions() -> List[tuple]:
+    """[(mount point, kind)] for this PC's drives; kind is fixed, removable or network."""
+    out: List[tuple] = []
+    import psutil
+    for p in psutil.disk_partitions(all=False):
+        if os.name == "nt" and ("cdrom" in (p.opts or "") or not p.fstype):
+            continue
+        out.append((p.mountpoint, _kind(p.opts)))
+    return out
+
+
 def drives(min_free_gb: float = 0) -> List[dict]:
-    """Fixed drives with free space, biggest free first: [{"path", "free_gb", "total_gb"}]."""
+    """Drives with free space, fixed drives first and then biggest free first:
+    [{"path", "free_gb", "total_gb", "kind"}]. A USB stick or a network drive is listed
+    but never comes first, so Tofu doesn't suggest putting servers on it."""
     out = []
-    paths: List[str] = []
     try:
-        import psutil
-        for p in psutil.disk_partitions(all=False):
-            if os.name == "nt" and ("cdrom" in (p.opts or "") or not p.fstype):
-                continue
-            paths.append(p.mountpoint)
+        paths = _partitions()
     except Exception:
-        paths = [os.path.splitdrive(os.getcwd())[0] + os.sep if os.name == "nt" else "/"]
+        paths = [(os.path.splitdrive(os.getcwd())[0] + os.sep if os.name == "nt" else "/", "fixed")]
     seen = set()
-    for p in paths:
+    for p, kind in paths:
         try:
             u = shutil.disk_usage(p)
         except OSError:
@@ -105,9 +122,31 @@ def drives(min_free_gb: float = 0) -> List[dict]:
         seen.add(p)
         free = u.free / 1024 ** 3
         if free >= min_free_gb:
-            out.append({"path": p, "free_gb": round(free, 1), "total_gb": round(u.total / 1024 ** 3, 1)})
-    out.sort(key=lambda d: -d["free_gb"])
+            out.append({"path": p, "free_gb": round(free, 1), "total_gb": round(u.total / 1024 ** 3, 1),
+                        "kind": kind})
+    out.sort(key=lambda d: (d["kind"] != "fixed", -d["free_gb"]))
     return out
+
+
+def drive_kind(path: str) -> Optional[str]:
+    """fixed, removable or network for the drive ``path`` is on (None when unknown)."""
+    raw = (path or ".").strip()
+    if raw.startswith("\\\\") or raw.startswith("//"):
+        return "network"
+    path = os.path.abspath(raw)
+    try:
+        parts = _partitions()
+    except Exception:
+        return None
+    norm = (lambda s: os.path.normcase(s)) if os.name == "nt" else (lambda s: s)
+    best = None
+    for mount, kind in parts:
+        m = norm(mount)
+        p = norm(path)
+        if p == m or p.startswith(m if m.endswith(os.sep) else m + os.sep):
+            if best is None or len(m) > len(norm(best[0])):
+                best = (mount, kind)
+    return best[1] if best else None
 
 
 def suggest_install_dir(mgr) -> str:
@@ -154,7 +193,19 @@ def check_install_dir(path: str) -> Optional[str]:
     free = free_gb(path)
     if free is not None and free < 20:
         return "Only %.0f GB free there - game servers often need 10-100 GB each." % free
+    kind = drive_kind(path)
+    if kind == "removable":
+        return ("That folder is on a removable drive - the servers stop if it's unplugged, and USB sticks "
+                "wear out fast. A built-in drive is better.")
+    if kind == "network":
+        return ("That folder is on a network drive - servers run slowly there and stop when the network drops. "
+                "A drive in this PC is better.")
     return None
+
+
+def is_warning(msg: Optional[str]) -> bool:
+    """True for check_install_dir answers that are advice, not a reason to stop."""
+    return bool(msg) and (msg.startswith("Only") or msg.startswith("That folder is on"))
 
 
 def defaults(mgr) -> Dict[str, object]:

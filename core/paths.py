@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 
@@ -24,7 +26,7 @@ def base_dir() -> Path:
     exe's folder can't be written to (e.g. Program Files), %LOCALAPPDATA%\\TofuSM.
     The TOFUSM_HOME environment variable overrides both.
     """
-    env = os.environ.get("TOFUSM_HOME") or os.environ.get("BAOBUN_HOME")     # old name still read or os.environ.get("BAOBUN_HOME")     # old name still read
+    env = os.environ.get("TOFUSM_HOME") or os.environ.get("BAOBUN_HOME")     # old name still read
     if env and Path(env).is_dir():
         return Path(env).resolve()
     if getattr(sys, "frozen", False):
@@ -102,7 +104,8 @@ def atomic_write_text(path, text: str, encoding: str = "utf-8") -> None:
                 os.fsync(f.fileno())
             except OSError:
                 pass
-        os.replace(tmp, path)
+        from core import safe_write
+        safe_write.replace(tmp, str(path))      # waits out antivirus holding the file for a moment
     except Exception:
         try:
             os.unlink(tmp)
@@ -111,5 +114,87 @@ def atomic_write_text(path, text: str, encoding: str = "utf-8") -> None:
         raise
 
 
-def atomic_write_json(path, data) -> None:
-    atomic_write_text(path, json.dumps(data, indent=2))
+def atomic_write_json(path, data, keep_backup: bool = False) -> None:
+    """Write JSON safely. keep_backup=True also refreshes "<name>.bak" with the same
+    content, so there is always a last good copy to fall back on."""
+    text = json.dumps(data, indent=2)
+    atomic_write_text(path, text)
+    if keep_backup:
+        try:
+            atomic_write_text(backup_path(path), text)
+        except OSError:
+            pass      # the real file is saved; a missing backup only matters later
+
+
+def backup_path(path) -> Path:
+    path = Path(path)
+    return path.with_name(path.name + ".bak")
+
+
+def set_aside(path) -> Path | None:
+    """Keep a copy of a file Tofu couldn't read ("<name>.broken-<date>"), so saving
+    over it never throws away what was in it. Returns the copy's path."""
+    path = Path(path)
+    if not path.exists():
+        return None
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    dest = path.with_name("%s.broken-%s" % (path.name, stamp))
+    n = 1
+    while dest.exists():
+        dest = path.with_name("%s.broken-%s-%d" % (path.name, stamp, n))
+        n += 1
+    shutil.copy2(str(path), str(dest))
+    return dest
+
+
+class FileUnreadable(OSError):
+    """The file exists but couldn't be opened (locked, no permission). Nothing was
+    changed; saving over it now would lose what's in it."""
+
+
+def read_json_for_update(path, expect=dict, log=print):
+    """Read a JSON settings file that is about to be changed and saved again.
+
+    - missing file: an empty ``expect()``
+    - can't be opened (locked by antivirus/backup software, no permission):
+      raises FileUnreadable, so the caller doesn't save over it
+    - damaged (not valid JSON, or the wrong shape): a copy is kept beside it
+      (see set_aside), a plain warning is logged and an empty ``expect()`` is
+      returned, so the save still works and nothing is silently lost
+    """
+    path = Path(path)
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return expect()
+    except OSError as e:
+        raise FileUnreadable("Tofu couldn't open %s (%s). Nothing was changed - close any program "
+                             "that has it open and try again." % (path.name, e.strerror or e)) from e
+    try:
+        data = json.loads(text) if text.strip() else expect()
+    except ValueError:
+        data = None
+    if isinstance(data, expect):
+        return data
+    copy = None
+    try:
+        copy = set_aside(path)
+    except OSError:
+        pass
+    kept = ("A copy was kept as %s. " % copy.name) if copy else ""
+    good = _read_backup(path, expect)
+    if good is not None:
+        log("[WARN] %s was damaged and couldn't be read. %sTofu went back to the last good "
+            "copy it saved (%s)." % (path.name, kept, backup_path(path).name))
+        return good
+    log("[WARN] %s was damaged and couldn't be read. %sTofu started a fresh one; settings saved "
+        "before this may need setting again." % (path.name, kept))
+    return expect()
+
+
+def _read_backup(path, expect):
+    try:
+        data = json.loads(backup_path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, expect) else None

@@ -132,8 +132,11 @@ def kill_tree(pid: Optional[int], timeout: float = 10.0) -> bool:
             _gone, alive = psutil.wait_procs(alive, timeout=5)
         return not alive
     if os.name == "nt":
-        subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)],
-                       capture_output=True, creationflags=_NO_WINDOW)
+        try:
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)],
+                           capture_output=True, timeout=30, creationflags=_NO_WINDOW)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
         return not pid_alive(pid)
     try:
         os.kill(pid, 9)

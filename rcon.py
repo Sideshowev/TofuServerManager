@@ -13,6 +13,11 @@ class RCONError(Exception):
     """Raised when an RCON exchange fails (connection/auth/timeout)."""
 
 
+class RCONNoReply(RCONError):
+    """The command was sent after a good login, but no answer came in time. The server
+    may still be working on it (ARK only answers SaveWorld once the save is done)."""
+
+
 def _recv_exact(sock, n):
     data = b""
     while len(data) < n:
@@ -90,7 +95,7 @@ def rcon_command(host, port, password, command, timeout=15, use_marker=True):
             except (socket.timeout, TimeoutError):
                 if got_reply:
                     break
-                raise RCONError("No response from the server (timed out)")
+                raise RCONNoReply("No response from the server (timed out)")
             if pkt is None:
                 break
             pid, ptype, body = pkt

@@ -28,6 +28,8 @@ def open_checkup_dialog(app, theme):
     body.pack(fill="both", expand=True, padx=16, pady=6)
     btns = ctk.CTkFrame(dlg, fg_color="transparent")
     btns.pack(fill="x", padx=16, pady=(4, 14))
+    from core.window_fit import keep_on_screen
+    keep_on_screen(body, btns)
 
     def clear():
         for w in body.winfo_children():
@@ -68,7 +70,8 @@ def open_checkup_dialog(app, theme):
         elif a == "firewall":
             app.open_firewall_for_selected()
         elif a == "schedule":
-            app._show_status("Use Backup Schedule in the tools on the right to back it up automatically.")
+            from ui.schedules_window import open_schedules_window
+            open_schedules_window(app, t, sid, add_kind="backup")
         elif a == "game_settings":
             try:
                 app.tabview.set("Settings")

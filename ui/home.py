@@ -20,10 +20,10 @@ MAX_COLUMNS = 4
 
 STATE_TEXT = {
     "running": "Online", "starting": "Starting", "updating": "Updating",
-    "stopping": "Stopping", "restarting": "Restarting", "crashed": "Crashed",
-    "stopped": "Offline", "unreachable": "PC offline",
+    "stopping": "Stopping", "restarting": "Restarting", "crashed": "Crashed", "restoring": "Restoring",
+    "stopped": "Off", "unreachable": "PC offline",
 }
-BUSY = ("starting", "updating", "stopping", "restarting")
+BUSY = ("starting", "updating", "stopping", "restarting", "restoring")
 BADGE_COLORS = ["#7a5b20", "#2f6e57", "#2f517f", "#574f88", "#7f414c", "#17607a", "#6b4f2a", "#3f5f2a"]
 
 
@@ -56,6 +56,11 @@ def fmt_ago(ts) -> str:
     if s < 86400:
         return "%dh ago" % (s // 3600)
     return "%dd ago" % (s // 86400)
+
+
+def backup_text(ts) -> str:
+    """The backup line on a server card, in plain words."""
+    return "last backup " + fmt_ago(ts) if ts else "no backup yet"
 
 
 from core.game_catalog import game_label  # noqa: E402,F401  (kept here for older imports)
@@ -211,10 +216,12 @@ class ServerCard(ctk.CTkFrame):
             label, color = "Stopped unexpectedly", t["danger"]
         elif state in BUSY:
             label, color = STATE_TEXT[state] + "\u2026", t["warning"]
+        elif state == "running" and st.get("startingSeconds") is not None:
+            label, color = "Loading world\u2026", t["warning"]
         elif state == "unreachable":
             label, color = "PC can't be reached", t["warning"]
         else:
-            label = {"running": "Online", "stopped": "Off"}.get(state, STATE_TEXT.get(state, state.title()))
+            label = STATE_TEXT.get(state, state.title())
             color = t["status_online"] if running else t["status_inactive"]
         self.dot.configure(text_color=color)
         self.state_lbl.configure(text=label)
@@ -237,6 +244,14 @@ class ServerCard(ctk.CTkFrame):
         elif state == "crashed":
             why = (st.get("crashHelp") or [{}])[0].get("title") or "exit code %s" % st.get("exitCode")
             self._set_box("What happened", why, "See why", ("manage",), tone="warn")
+        elif running and st.get("startingSeconds") is not None:
+            secs = st["startingSeconds"]
+            self._set_box("Starting", "Loading the world - not joinable yet (%s so far)."
+                          % ("under a minute" if secs < 60 else "%d min" % round(secs / 60)), muted=True)
+        elif running and st.get("notAnsweringSeconds"):
+            mins = max(1, round(st["notAnsweringSeconds"] / 60))
+            self._set_box("Not responding", "The game hasn't answered for %d min - it may be frozen or busy "
+                          "saving. Restart it if players can't get in." % mins, "Manage", ("manage",), tone="warn")
         elif st.get("installed") is False:
             self._set_box("One thing to do", "Install the game files", "Install", ("manage",), tone="warn")
         elif st.get("exeMissing"):
@@ -266,7 +281,7 @@ class ServerCard(ctk.CTkFrame):
             if st.get("uptimeSeconds"):
                 bits.append("up " + fmt_uptime(st["uptimeSeconds"]))
         if not st.get("remote"):
-            bits.append("last backup " + fmt_ago(last_backup))
+            bits.append(backup_text(last_backup))
         if st.get("updateAvailable"):
             bits.append("game update available")
         self.stats_lbl.configure(text="  \u00b7  ".join(bits),

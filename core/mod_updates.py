@@ -94,10 +94,8 @@ def write_state(mgr, **kw) -> dict:
     st.update(kw)
     p = _state_path(mgr)
     os.makedirs(os.path.dirname(p), exist_ok=True)
-    tmp = p + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(st, f, indent=1)
-    os.replace(tmp, p)
+    from core import safe_write
+    safe_write.write_text(p, json.dumps(st, indent=1))
     return st
 
 
@@ -272,6 +270,20 @@ def apply_pending(mgr, log: Callable[[str], None] = print, backup: bool = True,
     return out
 
 
+def _reactivate(mgr, server_id: str, log: Callable[[str], None] = print):
+    """Games that run copies of the downloaded mods (Conan's ConanSandbox/Mods paks) get the
+    put-back versions copied in again; otherwise the new, crashing files would still load."""
+    try:
+        from core.mods import ModManager
+        mm = ModManager(mgr)
+        srv = dict(mgr.get_server(server_id) or {})
+        be, _prof = mm.backend(srv)
+        if hasattr(be, "activate") and hasattr(be, "items"):
+            be.activate(srv, be.items(srv))
+    except Exception as e:
+        log("[WARN] after the mod rollback for %s: %s" % (server_id, e))
+
+
 def on_crash(mgr, server_id: str, notify: Optional[Callable[[str, str], None]] = None,
              log: Callable[[str], None] = print) -> bool:
     """Called (synchronously) when a server crashes. Roll back a recent automatic
@@ -302,6 +314,7 @@ def on_crash(mgr, server_id: str, notify: Optional[Callable[[str, str], None]] =
         return False
     for k in rec.get("ids") or rec.get("keys") or []:
         set_pin(mgr, server_id, k, True, user="rollback")
+    _reactivate(mgr, server_id, log)
     rec["rolled_back_at"] = time.time()
     mgr._write_registry(server_id, mod_rollback=rec)
     try:

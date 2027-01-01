@@ -91,19 +91,28 @@ def open_status_page_dialog(app, theme):
         show_link()
 
     def firewall():
-        from core.hosting import run_elevated
+        from core.hosting import open_firewall, FIREWALL_TEXT
         try:
             p = int(port.get().strip() or status_page.DEFAULT_PORT)
         except ValueError:
             p = status_page.DEFAULT_PORT
-        if run_elevated(status_page.firewall_commands(p, bool(pub.get()))):
-            app._show_status("Windows Firewall now lets the status page through")
-        else:
-            err.configure(text="Windows didn't add the rule (the admin prompt was declined?).")
+        cmds = status_page.firewall_commands(p, bool(pub.get()))
+
+        def done(state):
+            text = FIREWALL_TEXT[state] % "the status page"
+            if state in ("added", "unknown"):
+                err.configure(text="")
+                app._show_status(text)
+            else:
+                err.configure(text=text)
+        app._run_bg("Opening Windows Firewall for the status page...",
+                    lambda: open_firewall(cmds, status_page.FIREWALL_RULE), on_done=done)
 
     show_link()
     btns = ctk.CTkFrame(dlg, fg_color="transparent")
     btns.pack(fill="x", padx=16, pady=(4, 14))
+    from core.window_fit import keep_on_screen
+    keep_on_screen(body, btns)
     ctk.CTkButton(btns, text="Close", fg_color="transparent", border_width=1, border_color=t["border"],
                   command=dlg.destroy).pack(side="right")
     ctk.CTkButton(btns, text="Save", fg_color=t["success"], command=save).pack(side="right", padx=6)

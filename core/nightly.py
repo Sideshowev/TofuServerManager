@@ -97,9 +97,8 @@ def read_state(mgr) -> dict:
 def write_state(mgr, **fields) -> dict:
     st = read_state(mgr)
     st.update(fields)
-    tmp = _state_path(mgr).with_suffix(".tmp")
-    tmp.write_text(json.dumps(st, indent=2), encoding="utf-8")
-    os.replace(tmp, _state_path(mgr))
+    from core import safe_write
+    safe_write.write_text(str(_state_path(mgr)), json.dumps(st, indent=2))
     return st
 
 
@@ -284,7 +283,11 @@ def run(mgr, tracker=None, notify: Optional[Callable[[str, str], None]] = None,
             mgr.warn_players(running, action="restarting for maintenance", minutes=cfg["warn"])
         except Exception as e:
             log("[WARN] nightly warnings: %s" % e)
-    write_state(mgr, phase="stopping")
+    # Leave the plan where the next Watchdog start finds it before anything is
+    # stopped: if Tofu dies half-way (crash, power blip, killed), the servers
+    # that were meant to come back still do, instead of staying off all day.
+    write_state(mgr, phase="stopping", boot_plan={"at": time.time(), "bring_back": p["bring_back"],
+                                                  "sleeping": p["sleeping"], "unfinished": True})
     try:
         mgr.stop_all(user="nightly")
     except Exception as e:
@@ -336,11 +339,17 @@ def run(mgr, tracker=None, notify: Optional[Callable[[str, str], None]] = None,
     # Windows wouldn't restart (or this isn't Windows): bring the servers back now.
     log("[WARN] nightly: Windows didn't restart - starting the servers again without a reboot")
     write_state(mgr, boot_plan=None, phase="done", last_summary=summary)
+    up, failed = [], []
     for sid in p["bring_back"]:
         try:
             (start or (lambda s: mgr.start_server(s, user="nightly")))(sid)
+            up.append(sid)
         except Exception as e:
+            failed.append(sid)
             log("[ERROR] nightly start %s: %s" % (names.get(sid, sid), e))
-    tell("Nightly restart done (without a PC restart)",
-         "Back up: %s. Sleeping: %s." % (nm(p["bring_back"]), nm(p["sleeping"])))
+    text = "Back up: %s. Sleeping: %s." % (nm(up), nm(p["sleeping"]))
+    if failed:
+        text += " Couldn't start: %s (see Tofu's log)." % nm(failed)
+    summary["start_failed"] = failed
+    tell("Nightly restart done (without a PC restart)", text)
     return summary

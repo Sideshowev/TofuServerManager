@@ -12,7 +12,10 @@ for how the value is written. extras["section"] is where a missing key is added.
 
 from __future__ import annotations
 
-from typing import Dict, Optional
+import json
+import os
+import re
+from typing import Dict, Optional, Tuple
 
 B, I, F, T, P, S = "bool", "int", "float", "text", "password", "select"
 
@@ -45,7 +48,7 @@ def _merge(*parts: Dict[str, dict]) -> Dict[str, dict]:
 
 def _mult(label: str, help_: str = "", group: str = "Rates"):
     return (label, help_ or "1 = normal. Higher numbers make it bigger/faster.", F,
-            _x(min=0, max=100, step=0.1, default=1.0, group=group))
+            _x(min=0, max=100, default=1.0, group=group))       # no step: 0.035 must stay possible
 
 
 # --------------------------------------------------------------------------- #
@@ -181,10 +184,11 @@ PAL = _merge(
         "PublicPort": ("Game port", "UDP.", I, _x(min=1, max=65535, default=8211)),
         "Region": ("Region", None, T),
         "bShowPlayerList": ("Show the player list in game", None, B),
-        "AllowConnectPlatform": ("Allowed platforms", "Steam or Xbox.", T),
+        "AllowConnectPlatform": ("Allowed platforms (older versions)", "Newer versions use Crossplay platforms "
+                                 "instead.", S, _x(options=[("Steam", "Steam"), ("Xbox", "Xbox")], hidden=True)),
     }),
     _build("Gameplay", {
-        "Difficulty": ("Difficulty", "None = use the rates below.", T),
+        "Difficulty": ("Difficulty", "None = use the rates below.", T, _x(bare=True)),
         "DeathPenalty": ("What you drop when you die", None, S,
                          _x(options=[("None", "Nothing"), ("Item", "Items"), ("ItemAndEquipment", "Items and gear"),
                                      ("All", "Everything incl. Pals")])),
@@ -257,9 +261,13 @@ ARK_GUS = _merge(
         "ServerPassword": ("Server password", None, P),
         "ServerAdminPassword": ("Admin password", "Also used for RCON.", P),
         "SpectatorPassword": ("Spectator password", None, P),
-        "MaxPlayers": ("Max players", None, I, _x(min=1, max=200, section="/Script/Engine.GameSession")),
+        "MaxPlayers": ("Max players", None, I, _x(min=1, max=255, default=70, section="/Script/Engine.GameSession",
+                                                  by_game={"2430930": {
+                                                      "hidden": True, "help": "ARK: Survival Ascended ignores this "
+                                                      "and puts it back. Use Max players on the Startup page."}})),
         "Message": ("Message of the day", None, T, _x(section="MessageOfTheDay")),
-        "Duration": ("Message of the day shows for (seconds)", None, I, _x(min=0, section="MessageOfTheDay")),
+        "Duration": ("Message of the day shows for (seconds)", None, I,
+                     _x(min=0, default=20, section="MessageOfTheDay")),
     }, ARK_SS),
     _build("Rules", {
         "ServerPVE": ("PvE only (no player vs player)", None, B),
@@ -268,8 +276,8 @@ ARK_GUS = _merge(
         "ServerCrosshair": ("Show crosshair", None, B),
         "ShowMapPlayerLocation": ("Show your position on the map", None, B),
         "ShowFloatingDamageText": ("Show damage numbers", None, B),
-        "AlwaysNotifyPlayerJoined": ("Announce players joining", None, B),
-        "AlwaysNotifyPlayerLeft": ("Announce players leaving", None, B),
+        "DontAlwaysNotifyPlayerJoined": ("Hide join messages", "No message when a player joins.", B),
+        "AlwaysNotifyPlayerLeft": ("Announce players leaving", None, B, _x(by_game={"2430930": {"hidden": True}})),
         "AllowFlyerCarryPvE": ("Flyers can carry in PvE", None, B),
         "AllowCaveBuildingPvE": ("Allow building in caves (PvE)", None, B),
         "DisableStructureDecayPvE": ("No building decay (PvE)", None, B),
@@ -277,16 +285,17 @@ ARK_GUS = _merge(
         "PreventDownloadSurvivors": ("Block bringing survivors from other servers", None, B),
         "PreventDownloadItems": ("Block bringing items from other servers", None, B),
         "PreventDownloadDinos": ("Block bringing dinos from other servers", None, B),
-        "KickIdlePlayersPeriod": ("Kick idle players after (seconds)", None, F, _x(min=0)),
-        "MaxTamedDinos": ("Max tamed dinos (server)", None, I, _x(min=0, max=100000)),
-        "TheMaxStructuresInRange": ("Max structures in an area", None, I, _x(min=0)),
+        "KickIdlePlayersPeriod": ("Kick idle players after (seconds)", "Only used when Kick idle players is on "
+                                  "(Startup page).", F, _x(min=0, default=3600)),
+        "MaxTamedDinos": ("Max tamed creatures (server)", None, I, _x(min=0, max=100000, default=5000)),
+        "TheMaxStructuresInRange": ("Max structures in an area", None, I, _x(min=0, default=10500)),
         "AutoSavePeriodMinutes": ("Autosave every (minutes)", None, F, _x(min=1, max=600, default=15)),
     }, ARK_SS),
     _build("Difficulty", {
-        "DifficultyOffset": ("Difficulty offset", "0-1. Together with the setting below it sets max wild levels.",
-                             F, _x(min=0, max=1)),
-        "OverrideOfficialDifficulty": ("Override difficulty", "5 = wild dinos up to level 150 (official servers).",
-                                       F, _x(min=0, max=100)),
+        "DifficultyOffset": ("Difficulty offset", "Usually 0 to 1. Together with the setting below it sets max "
+                             "wild levels.", F, _x(min=0, default=1.0)),
+        "OverrideOfficialDifficulty": ("Override difficulty", "5 = wild creatures up to level 150 (like official "
+                                       "servers). 0 = not used.", F, _x(min=0, default=0)),
     }, ARK_SS),
     _build("Rates", {
         "XPMultiplier": _mult("XP"),
@@ -295,15 +304,20 @@ ARK_GUS = _merge(
         "HarvestHealthMultiplier": _mult("Resource node health"),
         "ResourcesRespawnPeriodMultiplier": _mult("Resource respawn time", "Lower = resources come back faster."),
         "ItemStackSizeMultiplier": _mult("Stack size"),
-        "DayCycleSpeedScale": _mult("Day/night cycle speed"),
-        "DayTimeSpeedScale": _mult("Day speed"),
-        "NightTimeSpeedScale": _mult("Night speed"),
+        "DayCycleSpeedScale": _mult("Day/night cycle speed", "Lower = longer days and nights. About 0.035 gives "
+                                    "a real 24-hour cycle."),
+        "DayTimeSpeedScale": _mult("Day speed", "Lower = longer days."),
+        "NightTimeSpeedScale": _mult("Night speed", "Lower = longer nights."),
     }, ARK_SS),
     _build("Combat & survival", {
         "PlayerDamageMultiplier": _mult("Player damage dealt", group="Combat & survival"),
         "PlayerResistanceMultiplier": _mult("Player damage taken", group="Combat & survival"),
-        "DinoDamageMultiplier": _mult("Dino damage dealt", group="Combat & survival"),
-        "DinoResistanceMultiplier": _mult("Dino damage taken", group="Combat & survival"),
+        "DinoDamageMultiplier": _mult("Wild creature damage dealt", group="Combat & survival"),
+        "DinoResistanceMultiplier": _mult("Wild creature damage taken", "Higher = wild creatures take less damage.",
+                                          group="Combat & survival"),
+        "TamedDinoDamageMultiplier": _mult("Tamed creature damage dealt", group="Combat & survival"),
+        "TamedDinoResistanceMultiplier": _mult("Tamed creature damage taken", "Higher = tames take less damage.",
+                                               group="Combat & survival"),
         "StructureDamageMultiplier": _mult("Structure damage dealt", group="Combat & survival"),
         "StructureResistanceMultiplier": _mult("Structure damage taken", group="Combat & survival"),
         "PlayerCharacterFoodDrainMultiplier": _mult("Player hunger", group="Combat & survival"),
@@ -318,19 +332,25 @@ ARK_GUS = _merge(
     _build("Remote admin", {
         "RCONEnabled": ("Turn on RCON", "Tofu needs this for warnings, saves and clean stops.", B),
         "RCONPort": ("RCON port", None, I, _x(min=1, max=65535, default=27020)),
-        "RCONServerGameLogBuffer": ("RCON log buffer (lines)", None, I, _x(min=0)),
+        "RCONServerGameLogBuffer": ("RCON log buffer (lines)", None, I, _x(min=0, default=600)),
+    }, ARK_SS),
+    _build("Mods", {
+        "ActiveMods": ("Mods (Steam Workshop)", "Mod IDs separated by commas; the first has top priority. The Mods "
+                       "page manages this for you.", T,
+                       _x(by_game={"2430930": {"hidden": True, "help": "ARK: Survival Ascended uses Mods on the "
+                                                                       "Startup page instead."}})),
     }, ARK_SS),
 )
 ARK_GAME_SEC = "/Script/ShooterGame.ShooterGameMode"
 ARK_GAME = _merge(
     _build("Breeding", {
-        "MatingIntervalMultiplier": _mult("Time between mating", "Lower = can mate again sooner.", "Breeding"),
+        "MatingIntervalMultiplier": _mult("Time between mating", "Higher = less often.", "Breeding"),
         "EggHatchSpeedMultiplier": _mult("Egg hatch speed", group="Breeding"),
         "BabyMatureSpeedMultiplier": _mult("Baby growth speed", group="Breeding"),
         "BabyFoodConsumptionSpeedMultiplier": _mult("Baby food use", group="Breeding"),
         "BabyCuddleIntervalMultiplier": _mult("Time between imprint cuddles", "Lower = cuddle more often.", "Breeding"),
         "BabyImprintAmountMultiplier": _mult("Imprint per cuddle", group="Breeding"),
-        "LayEggIntervalMultiplier": _mult("Time between laying eggs", group="Breeding"),
+        "LayEggIntervalMultiplier": _mult("Time between laying eggs", "Higher = less often.", "Breeding"),
     }, ARK_GAME_SEC),
     _build("Rates", {
         "KillXPMultiplier": _mult("XP from kills"),
@@ -339,14 +359,19 @@ ARK_GAME = _merge(
         "GenericXPMultiplier": _mult("XP over time"),
         "SpecialXPMultiplier": _mult("XP from special events"),
         "CropGrowthSpeedMultiplier": _mult("Crop growth speed"),
-        "CropDecaySpeedMultiplier": _mult("Crop decay speed"),
-        "PoopIntervalMultiplier": _mult("Time between poops"),
-        "HairGrowthSpeedMultiplier": _mult("Hair growth speed"),
+        "CropDecaySpeedMultiplier": _mult("Crop decay", "Higher = crops in plots decay slower."),
+        "PoopIntervalMultiplier": _mult("Time between poops", "Higher = less often."),
+        "HairGrowthSpeedMultiplier": ("Hair growth speed", "Higher = hair grows faster.", F,
+                                      _x(min=0, max=100, group="Rates", by_game={"2430930": {"default": 0.0},
+                                                                                 "376030": {"default": 1.0}})),
         "FuelConsumptionIntervalMultiplier": _mult("Fuel lasts", "Higher = fuel lasts longer."),
-        "DinoHarvestingDamageMultiplier": _mult("Dino harvesting power"),
+        "DinoHarvestingDamageMultiplier": ("Creature harvesting power", "Higher = creatures harvest faster.", F,
+                                           _x(min=0, max=100, default=3.2, group="Rates")),
         "PlayerHarvestingDamageMultiplier": _mult("Player harvesting power"),
-        "SupplyCrateLootQualityMultiplier": _mult("Supply crate loot quality"),
-        "FishingLootQualityMultiplier": _mult("Fishing loot quality"),
+        "SupplyCrateLootQualityMultiplier": ("Supply crate loot quality", "1 to 5.", F,
+                                             _x(min=1, max=5, default=1.0, group="Rates")),
+        "FishingLootQualityMultiplier": ("Fishing loot quality", "1 to 5.", F,
+                                         _x(min=1, max=5, default=1.0, group="Rates")),
         "CustomRecipeEffectivenessMultiplier": _mult("Custom recipe strength"),
     }, ARK_GAME_SEC),
     _build("Rules", {
@@ -498,6 +523,75 @@ ENSH = _build("Basics", {
     "logDirectory": ("Log folder", None, T),
 })
 
+# --------------------------------------------------------------------------- #
+# researched lists (core/catalog_data/*.json): every setting a game's own docs list,
+# under the hand-written entries above (those win; keys match without case)
+# --------------------------------------------------------------------------- #
+def _data_dir() -> str:
+    try:
+        from core.paths import bundle_dir
+        return os.path.join(str(bundle_dir()), "core", "catalog_data")
+    except Exception:
+        return os.path.join(os.path.dirname(os.path.abspath(__file__)), "catalog_data")
+_ALLOWED = {"bare", "label", "help", "type", "section", "group", "default", "min", "max", "step", "options", "games",
+            "by_game", "hidden", "valuetype", "path", "unit"}
+
+
+def is_port_key(key: str) -> bool:
+    """QueryPort, RCONPort, server-port, query.port - not supportedPlatforms or TeleportBoundItems."""
+    return re.search(r"(?i)(?<!tele)(?<!re)(?<!sup)(?<!im)(?<!ex)(?<!trans)(?<!pass)(?<!air)ports?$", key or "") is not None
+
+
+def _data(name: str) -> Dict[str, Dict[str, dict]]:
+    """{file label: {key: meta}} from catalog_data/<name>.json; empty when it's missing or broken."""
+    try:
+        with open(os.path.join(_data_dir(), name + ".json"), encoding="utf-8") as fh:
+            files = json.load(fh).get("files") or {}
+    except (OSError, ValueError):
+        return {}
+    out = {}
+    for label, keys in files.items():
+        out[label] = {k: {x: v for x, v in m.items() if x in _ALLOWED} for k, m in (keys or {}).items()
+                      if isinstance(m, dict) and not is_port_key(k)}       # ports live on the Ports page
+    return out
+
+
+def _with_data(hand: Dict[str, dict], data: Dict[str, dict]) -> Dict[str, dict]:
+    out = {k: dict(v) for k, v in hand.items()}
+    low = {k.lower(): k for k in out}
+    for k, m in data.items():
+        mine = low.get(k.lower())
+        if mine is None:
+            out[k] = dict(m)
+            low[k.lower()] = k
+            continue
+        for x, v in m.items():          # fill what the hand-written entry leaves out
+            if x not in out[mine] and x not in ("label", "help", "group", "games", "hidden"):
+                out[mine][x] = v
+    return out
+
+
+def for_game(cat: Optional[Dict[str, dict]], key: str) -> Optional[Dict[str, dict]]:
+    """Drop settings another game has (ASA vs ASE share a list) and apply per-game changes."""
+    if not cat:
+        return cat
+    out = {}
+    for k, m in cat.items():
+        games = m.get("games")
+        if games and key not in [str(g) for g in games]:
+            continue
+        extra = (m.get("by_game") or {}).get(key)
+        if extra or "by_game" in m or "games" in m:
+            m = {x: v for x, v in m.items() if x not in ("by_game", "games")}
+            m.update(extra or {})
+        out[k] = m
+    return out
+
+
+_ARK_DATA = _data("ark")
+ARK_GUS = _with_data(ARK_GUS, _ARK_DATA.get("Server settings", {}))
+ARK_GAME = _with_data(ARK_GAME, _ARK_DATA.get("Game rules", {}))
+
 CATALOG = {
     ("vintage-story", "Server settings"): VS,
     ("minecraft", "Server settings"): MC,
@@ -508,6 +602,66 @@ CATALOG = {
     ("380870", "Server settings"): PZ,
     ("2278520", "Server settings"): ENSH,
 }
+# every other game's researched files: the hand-written lists above win, the data fills the rest
+def _files_data() -> Dict[Tuple[str, str], Dict[str, dict]]:
+    try:
+        with open(os.path.join(_data_dir(), "files.json"), encoding="utf-8") as fh:
+            games = json.load(fh).get("files") or {}
+    except (OSError, ValueError):
+        return {}
+    out = {}
+    for key, labels in games.items():
+        for label, keys in (labels or {}).items():
+            out[(str(key), label)] = {k: {x: v for x, v in m.items() if x in _ALLOWED}
+                                      for k, m in (keys or {}).items()
+                                      if isinstance(m, dict) and not is_port_key(k)}
+    return out
+
+
+for _gl, _keys in _files_data().items():
+    CATALOG[_gl] = _with_data(CATALOG.get(_gl) or {}, _keys)
+
+# 7 Days to Die 3.0 moved these to the in-game Sandbox Options (saved as SandboxCode) and
+# ignores them in serverconfig.xml: keep their labels for old files, never offer them
+SDTD_V3_GONE = ("GameDifficulty", "BlockDamagePlayer", "BlockDamageAI", "BlockDamageAIBM", "XPMultiplier",
+                "DayNightLength", "DayLightLength", "BiomeProgression", "StormFreq", "DeathPenalty", "DropOnDeath",
+                "DropOnQuit", "JarRefund", "EnemySpawnMode", "EnemyDifficulty", "ZombieFeralSense", "ZombieMove",
+                "ZombieMoveNight", "ZombieFeralMove", "ZombieBMMove", "AISmellMode", "BloodMoonFrequency",
+                "BloodMoonRange", "BloodMoonWarning", "BloodMoonEnemyCount", "LootAbundance", "LootRespawnDays",
+                "AirDropFrequency", "AirDropMarker", "QuestProgressionDailyLimit")
+SDTD_V3_NOTE = ("7 Days to Die 3.0 and later ignore this here: set it in the game's Sandbox Options "
+                "instead (saved as SandboxCode).")
+_sdtd = CATALOG.get(("294420", "Server settings")) or {}
+for _k in SDTD_V3_GONE:
+    _m = next((v for k, v in _sdtd.items() if k.lower() == _k.lower()), None)
+    if _m is None:
+        _m = _sdtd[_k] = {"type": "text", "group": "Other"}
+    _m["hidden"] = True
+    _m["help"] = SDTD_V3_NOTE
+
+# settings newer game versions dropped: keep the label for old files, stop offering them
+for _gl, _k, _note in ((("294420", "Server settings"), "ControlPanelEnabled",
+                        "Newer 7 Days to Die versions use WebDashboardEnabled instead."),
+                       (("minecraft", "Server settings"), "spawn-animals",
+                        "Minecraft 1.21.2 and later ignore this."),
+                       (("minecraft", "Server settings"), "spawn-npcs",
+                        "Minecraft 1.21.2 and later ignore this.")):
+    _m = next((v for k, v in (CATALOG.get(_gl) or {}).items() if k.lower() == _k.lower()), None)
+    if _m is not None:
+        _m["hidden"] = True
+        _m["help"] = _note
+
+# Palworld writes these without quotes: a word from a list, or a (A,B) list of its own
+for _k in ("Difficulty", "AllowConnectPlatform", "CrossplayPlatforms"):
+    if _k in (CATALOG.get(("2394010", "World settings")) or {}):
+        CATALOG[("2394010", "World settings")][_k]["bare"] = True
+
+# Enshrouded only reads gameSettings when the difficulty preset is Custom
+ENSH_CUSTOM_NOTE = "Only used when the difficulty preset is Custom."
+for _k, _m in (CATALOG.get(("2278520", "Server settings")) or {}).items():
+    if (_m.get("path") or [""])[0] == "gameSettings" and ENSH_CUSTOM_NOTE not in (_m.get("help") or ""):
+        _m["help"] = ((_m.get("help") or "").rstrip() + " " + ENSH_CUSTOM_NOTE).strip()
+
 # raw files picked from the list that are really one of the above
 BY_FILENAME = {"serverconfig.json": ("vintage-story", "Server settings"),
                "server.properties": ("minecraft", "Server settings"),
@@ -527,7 +681,7 @@ def lookup(srv: dict, file_id: str, label: Optional[str]) -> Optional[Dict[str, 
         hit = BY_FILENAME.get(name)
         if hit and (hit[0] == key or name in ("serverconfig.json", "server.properties", "palworldsettings.ini")):
             cat = CATALOG.get(hit)
-    return cat
+    return for_game(cat, key)
 
 
 def meta_for(cat: Optional[Dict[str, dict]], key: str) -> dict:

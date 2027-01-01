@@ -20,13 +20,21 @@ class ServerFormMixin:
     def _open_server_form(self, title, existing, submit_text):
         dlg = ctk.CTkToplevel(self)
         dlg.title(title)
-        dlg.geometry("560x720")
+        try:
+            height = max(520, min(820, int(self.winfo_screenheight()) - 100))
+        except Exception:
+            height = 720
+        dlg.geometry("600x%d" % height)
         dlg.grab_set()
         dlg.transient(self)
-        self.center_window(dlg, 560, 720)
-        ctk.CTkLabel(dlg, text=title, font=("Bahnschrift SemiBold", 18, "bold")).pack(pady=(20, 10))
-        form_frame = ctk.CTkFrame(dlg, fg_color=THEME["bg_card"], corner_radius=10)
-        form_frame.pack(fill="both", expand=True, padx=20, pady=(0, 15))
+        self.center_window(dlg, 600, height, fit=False)
+        ctk.CTkLabel(dlg, text=title, font=("Bahnschrift SemiBold", 18, "bold")).pack(pady=(16, 8))
+        # Save and Cancel sit at the bottom and the form scrolls above them, so they're always
+        # on screen (on a 1080p screen the long form used to push them out of the window)
+        btn_frame = ctk.CTkFrame(dlg, fg_color="transparent")
+        btn_frame.pack(side="bottom", fill="x", padx=20, pady=(0, 16))
+        form_frame = ctk.CTkScrollableFrame(dlg, fg_color=THEME["bg_card"], corner_radius=10)
+        form_frame.pack(fill="both", expand=True, padx=20, pady=(0, 10))
         existing = existing or {}
 
         name_var = ctk.StringVar(value=existing.get("name", ""))
@@ -46,7 +54,11 @@ class ServerFormMixin:
             value=bool(existing.get("requiresAccount", False))
         )
         port_var = ctk.StringVar(value=str(existing.get("port", "") or ""))
-        preset_var = ctk.StringVar(value="Custom / Other")
+        # editing: show the game this server is, not "Custom / Other" (picking another still fills
+        # in that game's defaults)
+        from core.game_catalog import game_label
+        _game = game_label(existing, GAME_PRESETS) if existing else ""
+        preset_var = ctk.StringVar(value=_game if _game in GAME_PRESETS else "Custom / Other")
         manual_var = ctk.BooleanVar(value=bool(
             existing.get("manualStart", bool(existing.get("clusterId")))))
         stopcmd_var = ctk.StringVar(value=existing.get("stopCommand", "") or "")
@@ -59,6 +71,9 @@ class ServerFormMixin:
         idle_var = ctk.StringVar(value=str(existing.get("idleStopMinutes") or ""))
         ram_alert_var = ctk.StringVar(value=str(existing.get("ramAlertMB") or ""))
         mem_limit_var = ctk.StringVar(value=str(existing.get("memLimitMB") or ""))
+        freeze_var = ctk.StringVar(value=str(existing.get("freezeRestartMinutes") or ""))
+        from core import server_access
+        access_var = ctk.StringVar(value=", ".join(server_access.read(existing)["operators"]))
 
         def make_field(label_text, var, placeholder=""):
             ctk.CTkLabel(
@@ -69,8 +84,8 @@ class ServerFormMixin:
             )
 
         make_field("Name *", name_var)
-        make_field("Folder / Group (optional)", folder_var, "e.g. ARK, Friends, Public")
-        ctk.CTkLabel(form_frame, text="Type *", anchor="w", text_color=THEME["text_light"]).pack(
+        make_field("Group in the server list (optional)", folder_var, "e.g. ARK, Friends, Public")
+        ctk.CTkLabel(form_frame, text="Install type *", anchor="w", text_color=THEME["text_light"]).pack(
             fill="x", pady=(8, 0),
         )
         combo_type = ttk.Combobox(
@@ -80,7 +95,7 @@ class ServerFormMixin:
         combo_type.pack(fill="x", pady=(0, 6))
 
         ctk.CTkLabel(
-            form_frame, text="Game Preset (auto-fills defaults)",
+            form_frame, text="Game (picking one fills in its defaults)",
             anchor="w", text_color=THEME["text_light"],
         ).pack(fill="x", pady=(8, 0))
         combo_preset = ttk.Combobox(
@@ -89,7 +104,9 @@ class ServerFormMixin:
         )
         combo_preset.pack(fill="x", pady=(0, 6))
         preset_desc_label = ctk.CTkLabel(
-            form_frame, text="", anchor="w", text_color=THEME["text_muted"], wraplength=500,
+            form_frame, text=GAME_PRESETS.get(preset_var.get(), {}).get("description", "")
+            if preset_var.get() != "Custom / Other" else "",
+            anchor="w", justify="left", text_color=THEME["text_muted"], wraplength=500,
         )
         preset_desc_label.pack(fill="x", padx=10, pady=(0, 6))
 
@@ -113,7 +130,7 @@ class ServerFormMixin:
         preset_var.trace("w", on_preset_change)
 
         ctk.CTkLabel(
-            form_frame, text="Server Port", anchor="w", text_color=THEME["text_light"],
+            form_frame, text="Game port", anchor="w", text_color=THEME["text_light"],
         ).pack(fill="x", pady=(8, 0))
         ctk.CTkEntry(
             form_frame, textvariable=port_var, placeholder_text="e.g. 42420 for Vintage Story",
@@ -121,7 +138,7 @@ class ServerFormMixin:
 
         dir_row = ctk.CTkFrame(form_frame, fg_color="transparent")
         dir_row.pack(fill="x", pady=(8, 0))
-        ctk.CTkLabel(dir_row, text="Directory *", anchor="w", text_color=THEME["text_light"]).pack(
+        ctk.CTkLabel(dir_row, text="Server folder *", anchor="w", text_color=THEME["text_light"]).pack(
             fill="x",
         )
         dir_entry = ctk.CTkEntry(dir_row, textvariable=dir_var)
@@ -136,8 +153,8 @@ class ServerFormMixin:
             dir_row, text="Browse...", width=70, fg_color=THEME["border"], command=browse_dir,
         ).pack(side="left", padx=(6, 0), pady=(0, 6))
 
-        make_field("Executable (optional)", exec_var, "blank = auto-detect")
-        make_field("Launch Args (optional)", args_var)
+        make_field("Program to run (optional)", exec_var, "empty = Tofu finds it")
+        make_field("Launch options (optional)", args_var, "the game's defaults")
         from core.minecraft import looks_minecraft as _looks_mc
         is_mc = bool(existing) and not existing.get("appId") and _looks_mc(existing)
         java_mem_var = ctk.StringVar(value=str(existing.get("javaMemoryMB") or "") if existing else "")
@@ -162,6 +179,91 @@ class ServerFormMixin:
         ctk.CTkEntry(steam_frame, textvariable=ws_appid_var, placeholder_text="e.g. 108600 for Project Zomboid").pack(
             fill="x", pady=(0, 6),
         )
+        # Game version: a Steam branch (beta) such as latest_experimental or public-test
+        branch_var = ctk.StringVar(value=str(existing.get("steamBranch") or ""))
+        try:
+            from core.secrets import unprotect
+            branch_pw_existing = unprotect(existing.get("steamBranchPassword") or "")
+        except Exception:
+            branch_pw_existing = ""
+        branch_pw_var = ctk.StringVar(value=branch_pw_existing)
+        ctk.CTkLabel(steam_frame, text="Game version (Steam branch; blank = the normal version)",
+                     anchor="w", text_color=THEME["text_light"]).pack(fill="x", pady=(4, 0))
+        branch_row = ctk.CTkFrame(steam_frame, fg_color="transparent")
+        branch_row.pack(fill="x", pady=(0, 2))
+        ctk.CTkEntry(branch_row, textvariable=branch_var,
+                     placeholder_text="e.g. latest_experimental").pack(side="left", fill="x", expand=True)
+        branch_pick = ctk.CTkOptionMenu(branch_row, values=["-"], width=220)
+        branch_msg = ctk.CTkLabel(steam_frame, text="", anchor="w", justify="left", wraplength=500,
+                                  text_color=THEME["text_light"])
+        branch_pw_lbl = ctk.CTkLabel(steam_frame, text="Branch password (only for a locked branch)",
+                                     anchor="w", text_color=THEME["text_light"])
+        branch_pw_entry = ctk.CTkEntry(steam_frame, textvariable=branch_pw_var, show="\u2022")
+        branch_found = {}
+
+        def show_branch_pw(*_a):
+            name = branch_var.get().strip()
+            want = bool(name and name.lower() != "public") and (
+                bool(branch_pw_var.get()) or branch_found.get(name, {}).get("locked", False))
+            if want and not branch_pw_entry.winfo_manager():
+                branch_pw_lbl.pack(fill="x", pady=(2, 0), after=branch_row)
+                branch_pw_entry.pack(fill="x", pady=(0, 4), after=branch_pw_lbl)
+            elif not want and branch_pw_entry.winfo_manager():
+                branch_pw_lbl.pack_forget()
+                branch_pw_entry.pack_forget()
+        branch_var.trace_add("write", show_branch_pw)
+
+        def pick_branch(text):
+            for b in branch_found.values():
+                if b["label"] == text:
+                    branch_var.set("" if b["name"] == "public" else b["name"])
+            show_branch_pw()
+
+        def list_branches():
+            appid = appid_var.get().strip()
+            if not appid.isdigit():
+                branch_msg.configure(text="Fill in the Steam App ID first.")
+                branch_msg.pack(fill="x", after=branch_row)
+                return
+            import queue
+            import threading
+            q = queue.Queue()
+            list_btn.configure(state="disabled", text="Asking Steam\u2026")
+            threading.Thread(target=lambda: q.put(self.manager.steam_branches(appid)), daemon=True).start()
+
+            def wait():
+                if not dlg.winfo_exists():
+                    return
+                try:
+                    found = q.get_nowait()
+                except queue.Empty:
+                    dlg.after(300, wait)
+                    return
+                from core import steam_branch
+                list_btn.configure(state="normal", text="List versions")
+                branch_found.clear()
+                if not found:
+                    branch_msg.configure(text="Steam didn't answer, or this game has no other versions. "
+                                              "You can still type a branch name.")
+                    branch_msg.pack(fill="x", after=branch_row)
+                    branch_pick.pack_forget()
+                    return
+                for b in found:
+                    branch_found[b["name"]] = dict(b, label=steam_branch.label(b))
+                labels = [b["label"] for b in branch_found.values()]
+                branch_pick.configure(values=labels, command=pick_branch)
+                cur = branch_var.get().strip() or "public"
+                branch_pick.set(branch_found[cur]["label"] if cur in branch_found else "Pick a version")
+                branch_pick.pack(side="left", padx=(6, 0), after=list_btn)
+                branch_msg.configure(text="%d versions on Steam. Changing it reinstalls that version at the "
+                                          "next update." % len(labels))
+                branch_msg.pack(fill="x", after=branch_row)
+                show_branch_pw()
+            dlg.after(300, wait)
+        list_btn = ctk.CTkButton(branch_row, text="List versions", width=120, command=list_branches,
+                                 fg_color=THEME["accent_blue"])
+        list_btn.pack(side="left", padx=(6, 0))
+        show_branch_pw()
         ctk.CTkCheckBox(
             steam_frame, text="Update before start (validate files every launch)",
             variable=update_var, fg_color=THEME["accent_blue"],
@@ -177,11 +279,30 @@ class ServerFormMixin:
         ).pack(anchor="w", pady=(0, 8))
 
         adv = ctk.CTkFrame(form_frame, fg_color="transparent")
-        adv.pack(fill="x", pady=(4, 4))
+        # the rarely changed options fold away; open them with one click (opened by itself when
+        # any of them is already set, so nothing set is hidden)
+        adv_set = any(existing.get(k) for k in ("stopCommand", "cpuAffinity", "idleStopMinutes", "ramAlertMB",
+                                                "memLimitMB", "freezeRestartMinutes", "webAccess")) or \
+            (existing.get("priority") or "normal") != "normal"
+        adv_btn = ctk.CTkButton(form_frame, text="", anchor="w", fg_color="transparent", border_width=1,
+                                border_color=THEME["border"], text_color=THEME["text_light"])
+
+        def toggle_adv(show=None):
+            show = (not adv.winfo_ismapped()) if show is None else show
+            if show:
+                adv.pack(fill="x", pady=(4, 4), after=adv_btn)
+            else:
+                adv.pack_forget()
+            adv_btn.configure(text=("\u25BE  Fewer options" if show else
+                                    "\u25B8  More options: stop command, CPU cores, auto-stop, RAM and "
+                                    "freeze restarts, web panel access"))
+        adv_btn.configure(command=toggle_adv)
+        adv_btn.pack(fill="x", pady=(8, 0))
+        toggle_adv(bool(adv_set))
         ctk.CTkCheckBox(
-            adv, text="Manual start only (never auto-start at boot)",
+            form_frame, text="Manual start only (never auto-start at boot)",
             variable=manual_var, fg_color=THEME["accent_blue"],
-        ).pack(anchor="w", pady=(0, 4))
+        ).pack(anchor="w", pady=(8, 0), before=adv_btn)
         ctk.CTkLabel(adv, text="Stop command (optional, e.g. /stop or quit; separate several with ;)",
                      anchor="w", text_color=THEME["text_light"]).pack(fill="x")
         ctk.CTkEntry(adv, textvariable=stopcmd_var,
@@ -222,16 +343,26 @@ class ServerFormMixin:
                      text_color=THEME["text_light"]).pack(fill="x")
         ctk.CTkEntry(adv, textvariable=mem_limit_var, width=120, placeholder_text="e.g. 24000").pack(
             anchor="w", pady=(0, 4))
+        ctk.CTkLabel(adv, text="Restart it when it freezes: the program still runs but the game stopped answering "
+                     "for this many minutes (empty = off). Only counts once it has answered since it started.",
+                     anchor="w", wraplength=480, justify="left", text_color=THEME["text_light"]).pack(fill="x")
+        ctk.CTkEntry(adv, textvariable=freeze_var, width=120, placeholder_text="e.g. 5").pack(
+            anchor="w", pady=(0, 4))
+        ctk.CTkLabel(adv, text="Web panel: Discord user or role IDs that may use only this server - see it, start, "
+                     "stop, restart and use the console (empty = admins and operators only)", anchor="w",
+                     wraplength=480, justify="left", text_color=THEME["text_light"]).pack(fill="x")
+        ctk.CTkEntry(adv, textvariable=access_var, placeholder_text="e.g. 123456789012345678, 234567890123456789"
+                     ).pack(fill="x", pady=(0, 4))
 
         def on_type_change(*_args):
             if type_var.get() == "steamcmd":
-                steam_frame.pack(fill="x", padx=10, pady=(0, 8))
+                steam_frame.pack(fill="x", padx=10, pady=(8, 0), before=adv_btn)
             else:
                 steam_frame.pack_forget()
 
         type_var.trace("w", on_type_change)
         if type_var.get() == "steamcmd":
-            steam_frame.pack(fill="x", padx=10, pady=(0, 8))
+            steam_frame.pack(fill="x", padx=10, pady=(8, 0), before=adv_btn)
         else:
             steam_frame.pack_forget()
 
@@ -255,7 +386,10 @@ class ServerFormMixin:
                 ).strip()
                 if not safe_name:
                     safe_name = "server"
-                target_dir = os.path.join(dir_val, safe_name)
+                from core import new_server
+                # "Name (2)" when another server already has that folder: two servers in
+                # one folder overwrite each other's worlds
+                target_dir = new_server.server_dir(dir_val, safe_name, self.manager.load_servers())
                 try:
                     os.makedirs(target_dir, exist_ok=True)
                 except Exception as e:
@@ -330,7 +464,35 @@ class ServerFormMixin:
                 messagebox.showwarning("RAM limit", "That's too low for a game server - use at least 512 MB.")
                 return
             entry["memLimitMB"] = max(0, mem_cap)   # 0 = no restarts
+            try:
+                freeze = int(freeze_var.get()) if freeze_var.get().strip() else 0
+            except ValueError:
+                messagebox.showwarning("Frozen server", "Use a whole number of minutes, e.g. 5.")
+                return
+            if freeze and not 2 <= freeze <= 120:
+                messagebox.showwarning("Frozen server", "Use 2 to 120 minutes, or leave it empty for off.")
+                return
+            entry["freezeRestartMinutes"] = freeze   # 0 = off
+            try:
+                access = server_access.clean_ids(access_var.get())
+            except ValueError as e:
+                messagebox.showwarning("Web panel access", str(e))
+                return
+            entry["webAccess"] = {"operators": access} if access else None
             entry["workshopAppId"] = ws_appid_var.get().strip()
+            from core import steam_branch
+            try:
+                branch = steam_branch.clean(branch_var.get())
+                branch_pw = steam_branch.clean_password(branch_pw_var.get()) if branch else ""
+            except ValueError as e:
+                messagebox.showwarning("Game version", str(e))
+                return
+            entry["steamBranch"] = branch or None
+            if branch_pw:
+                from core.secrets import protect
+                entry["steamBranchPassword"] = protect(branch_pw)
+            else:
+                entry["steamBranchPassword"] = None
             entry["autoUpdateWhenEmpty"] = bool(auto_update_var.get())
             if is_mc:
                 try:
@@ -351,33 +513,62 @@ class ServerFormMixin:
                 servers = self.manager.load_servers()
                 if existing.get("id"):
                     entry["id"] = existing["id"]
-                    merged = dict(existing)   # keep fields this form doesn't show
-                    merged.update(entry)
-                    for k in ("javaMemoryMB", "javaPath", "javaArgs"):
-                        if merged.get(k) is None:
-                            merged.pop(k, None)
-                    if "stopCommand" not in entry:
-                        merged.pop("stopCommand", None)
-                    entry = merged
+                    from core import server_edit
+                    fresh = next((s for s in servers if s.get("id") == existing["id"]), None)
+                    if "stopCommand" not in entry and existing.get("stopCommand"):
+                        entry["stopCommand"] = None      # cleared in the window
+                    # only what was changed here goes on top of the server as it is now (the
+                    # Watchdog, web panel or quick settings may have changed it meanwhile)
+                    entry = server_edit.merge(existing, fresh, entry, (
+                        "javaMemoryMB", "javaPath", "javaArgs", "webAccess", "steamBranch",
+                        "steamBranchPassword", "stopCommand"))
                     for i, s in enumerate(servers):
                         if s["id"] == existing["id"]:
                             servers[i] = entry
                             break
                 else:
                     entry["id"] = "srv_" + str(int(time.time() * 1000))
+                    if not entry.get("webAccess"):
+                        entry.pop("webAccess", None)
+                    for k in ("steamBranch", "steamBranchPassword"):
+                        if not entry.get(k):
+                            entry.pop(k, None)
+                    try:      # Project Zomboid / Vintage Story: settings and world of its own
+                        from core import game_defaults
+                        entry["launchArgs"] = game_defaults.new_server_args(entry, servers)
+                    except Exception:
+                        pass
                     servers.append(entry)
                 self.manager.save_servers(servers)
             except Exception as e:
                 messagebox.showerror("Save failed", "Could not save server definition: " + str(e))
                 return
+            if existing.get("id") and port_int and port_int != existing.get("port"):
+                try:      # where the game reads it (launch options or its settings file)
+                    from core import port_plan
+                    moved = port_plan.set_game_port(self.manager, existing["id"], port_int, user="gui")
+                    if moved and moved.get("note"):
+                        self._show_status(moved["note"])
+                except Exception as e:
+                    messagebox.showwarning("Game port", "Saved, but the new port couldn't be written into "
+                                                        "the game's settings: " + str(e))
             dlg.destroy()
             self.refresh_servers()
+            try:      # what would stop it starting, said now rather than at its first start
+                from core.setup_check import check
+                found = check(self.manager, entry)
+            except Exception:
+                found = []
+            if found:
+                messagebox.showwarning(
+                    "Saved - a few things to check",
+                    "Saved %s. Before it can run well:\n\n" % entry.get("name", "the server") +
+                    "\n\n".join("- %s: %s" % (i["title"], i["fix"]) for i in found[:5]))
 
-        btn_frame = ctk.CTkFrame(dlg, fg_color="transparent")
-        btn_frame.pack(fill="x", padx=20, pady=(0, 20))
         ctk.CTkButton(btn_frame, text=submit_text, fg_color=THEME["success"], command=save).pack(
-            side="left", padx=6,
+            side="right", padx=(6, 0),
         )
-        ctk.CTkButton(btn_frame, text="Cancel", fg_color=THEME["border"], command=dlg.destroy).pack(
+        ctk.CTkButton(btn_frame, text="Cancel", fg_color="transparent", border_width=1,
+                      border_color=THEME["border"], text_color=THEME["text_light"], command=dlg.destroy).pack(
             side="right", padx=6,
         )

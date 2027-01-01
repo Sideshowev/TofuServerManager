@@ -48,10 +48,8 @@ def results(mgr) -> Dict[str, dict]:
 def _save(mgr, data: dict):
     p = _state_path(mgr)
     os.makedirs(os.path.dirname(p), exist_ok=True)
-    tmp = p + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=1)
-    os.replace(tmp, p)
+    from core import safe_write
+    safe_write.write_text(p, json.dumps(data, indent=1))
 
 
 def verify_zip(path: str, deep: bool = True, scratch: Optional[str] = None) -> dict:

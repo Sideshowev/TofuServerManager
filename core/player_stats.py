@@ -29,7 +29,20 @@ class PlayerStats:
             try:
                 with open(self.path, encoding="utf-8") as f:
                     self._data = json.load(f)
-            except Exception:
+                if not isinstance(self._data, dict):
+                    raise ValueError("not a dict")
+            except FileNotFoundError:
+                self._data = {}
+            except OSError:
+                # held by antivirus or backup software for a moment: count this sample in a throwaway
+                # copy and read the file again next time, rather than saving over the history
+                return {"days": {}, "hours": {}, "names": {}}
+            except ValueError:
+                from core import paths       # damaged: keep a copy beside it, then start again
+                try:
+                    paths.set_aside(self.path)
+                except OSError:
+                    pass
                 self._data = {}
             self._data.setdefault("days", {})       # "YYYY-MM-DD" -> {sid: {player: minutes}}
             self._data.setdefault("hours", {})      # "weekday-hour" -> [player-minutes, samples]
@@ -41,10 +54,8 @@ class PlayerStats:
             if self._data is None:
                 return
             os.makedirs(os.path.dirname(self.path), exist_ok=True)
-            tmp = self.path + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(self._data, f)
-            os.replace(tmp, self.path)
+            from core import safe_write
+            safe_write.write_text(self.path, json.dumps(self._data))
             self._dirty = 0
 
     def record(self, statuses: List[dict], now: Optional[float] = None, minutes: float = 1.0):

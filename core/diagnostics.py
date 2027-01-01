@@ -122,7 +122,7 @@ def build(mgr, dest_dir: Optional[str] = None, include_server_logs: bool = True)
     def add_json(z, name, data):
         z.writestr(name, json.dumps(redact(data), indent=2, default=str))
 
-    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, strict_timestamps=False) as z:
         z.writestr("README.txt", "Tofu diagnostics, made %s.\nPasswords, tokens, keys and internet IP addresses "
                    "have been replaced with **** / x.x.x.x.\n" % time.strftime("%Y-%m-%d %H:%M"))
         sysinfo = _system()

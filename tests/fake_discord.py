@@ -15,6 +15,15 @@ def install():
         def __init__(self, style=None, label=None, disabled=False, custom_id=None, row=None):
             self.style, self.label, self.disabled, self.custom_id, self.row = style, label, disabled, custom_id, row
 
+    class SelectOption:
+        def __init__(self, label=None, value=None, description=None, emoji=None):
+            self.label, self.value, self.description, self.emoji = label, value, description, emoji
+
+    class Select:
+        def __init__(self, custom_id=None, placeholder=None, min_values=1, max_values=1, options=None, row=None):
+            self.custom_id, self.placeholder, self.options, self.row = custom_id, placeholder, list(options or []), row
+            self.min_values, self.max_values, self.values = min_values, max_values, []
+
     class View:
         def __init__(self, timeout=180):
             self.children = []
@@ -65,7 +74,8 @@ def install():
             self.fp, self.filename = fp, filename
 
     d.TextChannel, d.Role, d.Game, d.File = TextChannel, Role, Game, File
-    ui.Button, ui.View = Button, View
+    ui.Button, ui.View, ui.Select = Button, View, Select
+    d.SelectOption = SelectOption
     d.ui, d.ButtonStyle, d.Embed, d.AllowedMentions = ui, ButtonStyle, Embed, AllowedMentions
     d.NotFound, d.LoginFailure, d.PrivilegedIntentsRequired = NotFound, LoginFailure, PrivilegedIntentsRequired
 

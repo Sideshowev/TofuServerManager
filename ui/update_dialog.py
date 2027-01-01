@@ -36,6 +36,8 @@ def open_update_dialog(app, theme, info=None):
     bar.set(0)
     btns = ctk.CTkFrame(dlg, fg_color="transparent")
     btns.pack(fill="x", padx=16, pady=(8, 14))
+    from core.window_fit import keep_on_screen
+    keep_on_screen(notes, status, btns)
 
     def go():
         if not info.get("asset"):
@@ -43,7 +45,7 @@ def open_update_dialog(app, theme, info=None):
                 webbrowser.open(info["page"])
             return
         go_btn.configure(state="disabled")
-        bar.pack(fill="x", padx=18, pady=(4, 0), before=btns)
+        bar.pack(side="bottom", fill="x", padx=18, pady=(4, 0), after=btns)
 
         def prog(pct):
             try:

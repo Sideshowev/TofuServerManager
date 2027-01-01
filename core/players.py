@@ -14,6 +14,7 @@ import time
 from typing import Dict, List, Optional
 
 MARKER = b"==== Tofu: starting"
+TRIMMED = b"==== Tofu: the log reached"          # written by console_log.trim()
 OLD_MARKER = b"==== BaoBun: starting"          # logs written before the rename
 MAX_SCAN = 4 * 1024 * 1024
 
@@ -34,9 +35,15 @@ class LogPlayers:
             return None
         joins = [re.compile(p) for p in patterns.get("join") or []]
         leaves = [re.compile(p) for p in patterns.get("leave") or []]
+        ignores = [re.compile(p) for p in patterns.get("ignore") or []]     # chat lines and the like
         with self._lock:
             st = self._state.get(server_id)
             size = os.path.getsize(path)
+            if (st is not None and st["path"] == path and size < st["offset"]
+                    and not (run_started and st.get("run") != run_started) and self._trimmed(path)):
+                # the running server's log was moved to .1 and started again:
+                # the same run goes on, so the people online stay online
+                st["offset"] = 0
             if (st is None or st["path"] != path or size < st["offset"]
                     or (run_started and st.get("run") != run_started)):
                 st = {"path": path, "offset": 0, "names": {}, "run": run_started}
@@ -50,7 +57,7 @@ class LogPlayers:
                 elif start > 0:
                     data = data[data.find(b"\n") + 1:]
                 st["offset"] = size
-                self._feed(st, data, joins, leaves)
+                self._feed(st, data, joins, leaves, ignores)
                 self._state[server_id] = st
             elif size > st["offset"]:
                 with open(path, "rb") as f:
@@ -60,16 +67,26 @@ class LogPlayers:
                 if nl < 0:
                     return dict(st["names"])
                 st["offset"] += nl + 1
-                self._feed(st, data[:nl + 1], joins, leaves)
+                self._feed(st, data[:nl + 1], joins, leaves, ignores)
             return dict(st["names"])
 
     @staticmethod
-    def _feed(st, data: bytes, joins, leaves):
+    def _trimmed(path: str) -> bool:
+        try:
+            with open(path, "rb") as f:
+                return f.read(len(TRIMMED)) == TRIMMED
+        except OSError:
+            return False
+
+    @staticmethod
+    def _feed(st, data: bytes, joins, leaves, ignores=()):
         now = time.time()
         for raw in data.decode("utf-8", errors="replace").splitlines():
             if MARKER.decode() in raw or OLD_MARKER.decode() in raw:
                 st["names"] = {}
                 continue
+            if any(rx.search(raw) for rx in ignores):
+                continue        # what a player typed is never a join or a leave
             hit = None
             for rx in leaves:
                 m = rx.search(raw)
@@ -101,5 +118,8 @@ def merge_since(old: List[dict], names: List[dict]) -> List[dict]:
     for p in names:
         n = p.get("name")
         since = prev.get(n) or (now - p["seconds"] if p.get("seconds") else now)
-        out.append({"name": n, "since": since})
+        row = {"name": n, "since": since}
+        if p.get("id"):
+            row["id"] = str(p["id"])[:40]
+        out.append(row)
     return out

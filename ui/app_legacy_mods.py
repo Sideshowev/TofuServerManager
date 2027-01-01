@@ -179,6 +179,8 @@ class LegacyModsMixin:
 
         btn_row = ctk.CTkFrame(dlg, fg_color="transparent")
         btn_row.pack(fill="x", padx=20, pady=(4, 15))
+        from core.window_fit import keep_on_screen
+        keep_on_screen(scroll, btn_row)
         ctk.CTkButton(
             btn_row, text="Search", fg_color=THEME["accent_blue"],
             command=do_search,
@@ -256,6 +258,8 @@ class LegacyModsMixin:
 
         btns = ctk.CTkFrame(dlg, fg_color="transparent")
         btns.pack(fill="x", padx=20, pady=(0, 20))
+        from core.window_fit import keep_on_screen
+        keep_on_screen(form, btns)
         ctk.CTkButton(
             btns, text="Download", command=download, fg_color=THEME["success"],
         ).pack(side="left", padx=6)

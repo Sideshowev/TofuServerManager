@@ -29,7 +29,8 @@ DEFAULT_PORT = 8790
 CACHE_SECONDS = 15
 MOD_CACHE_SECONDS = 300
 STATE_TEXT = {"running": "Online", "starting": "Starting", "restarting": "Restarting", "updating": "Updating",
-              "stopping": "Stopping", "crashed": "Down", "stopped": "Asleep"}
+              "stopping": "Stopping", "crashed": "Down", "stopped": "Asleep",
+              "restoring": "Restoring"}
 
 
 def config(mgr) -> dict:
@@ -74,6 +75,13 @@ def game_label(srv: dict) -> str:
     except Exception:
         pass
     return str(srv.get("type") or "Game").replace("-", " ").title()
+
+
+def _player_name(p) -> str:
+    """Player lists hold {"name", "since"} records; only the name goes on the public page."""
+    if isinstance(p, dict):
+        p = p.get("name") or ""
+    return str(p or "").strip()[:40]
 
 
 class StatusData:
@@ -149,7 +157,7 @@ class StatusData:
                        "address": ("%s:%s" % (host, port)) if host and port else None,
                        "cluster": srv.get("clusterId") or None, "mods": self._mod_list(sid)}
                 if cfg["show_players"] and isinstance(st.get("players"), list):
-                    row["player_names"] = [str(p)[:40] for p in st["players"][:100]]
+                    row["player_names"] = [n for n in (_player_name(p) for p in st["players"][:100]) if n]
                 servers.append(row)
             servers.sort(key=lambda r: (not r["online"], r["name"].lower()))
             snap = {"title": cfg["title"], "updated": int(time.time()), "servers": servers,
@@ -243,6 +251,8 @@ class StatusServer:
         srv = self
 
         class H(BaseHTTPRequestHandler):
+            timeout = 15     # a connection that sends nothing can't hold a thread for ever
+
             def log_message(self, *a):
                 pass
 
@@ -300,8 +310,11 @@ class StatusServer:
             self._httpd = None
 
 
+FIREWALL_RULE = "Tofu status page"
+
+
 def firewall_commands(port: int = DEFAULT_PORT, public: bool = False) -> List[str]:
-    name = "Tofu status page"
+    name = FIREWALL_RULE
     remote = "any" if public else "LocalSubnet,100.64.0.0/10"
     return ['netsh advfirewall firewall delete rule name="%s"' % name,
             'netsh advfirewall firewall add rule name="%s" dir=in action=allow protocol=TCP localport=%d '

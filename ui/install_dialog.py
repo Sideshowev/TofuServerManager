@@ -37,6 +37,8 @@ def open_install_dialog(app, theme, server_id, on_finished=None):
     body.pack(fill="both", expand=True, padx=16, pady=(16, 6))
     btns = ctk.CTkFrame(dlg, fg_color="transparent")
     btns.pack(fill="x", padx=16, pady=(4, 14))
+    from core.window_fit import keep_on_screen
+    keep_on_screen(body, btns)
 
     def label(text, muted=False, pad=(12, 0)):
         lb = ctk.CTkLabel(body, text=text, anchor="w", justify="left", wraplength=500,
@@ -190,6 +192,8 @@ def open_hytale_install(app, theme, server_id, opts, on_finished=None):
     body.pack(fill="both", expand=True, padx=16, pady=(16, 6))
     btns = ctk.CTkFrame(dlg, fg_color="transparent")
     btns.pack(fill="x", padx=16, pady=(4, 14))
+    from core.window_fit import keep_on_screen
+    keep_on_screen(body, btns)
 
     def label(text, color=None, pad=(10, 0), **kw):
         lb = ctk.CTkLabel(body, text=text, anchor="w", justify="left", wraplength=520,

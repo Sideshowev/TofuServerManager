@@ -6,6 +6,12 @@ servers_activity.json
 servers_installs.json
 servers_boot.json
 deploy_target.txt
+*.broken-*
+*.json.lock
+boost_profiles.json
+ark_clusters.json
+ark_mod_things.json
+api_keys.json
 data_dir.txt
 /settings/
 /runtime/

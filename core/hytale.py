@@ -44,9 +44,10 @@ def resolve_java(srv: dict) -> str:
     return found
 
 
-def launch_command(srv: dict, exe: str, arg_string: str):
+def launch_command(srv: dict, exe: str, arg_string: str, windows=None):
     if not is_hytale(srv):
         return None
+    win = (os.name == "nt") if windows is None else windows
     directory = srv.get("directory") or os.path.dirname(exe)
     java = resolve_java(srv)
     parts = [java]
@@ -64,7 +65,7 @@ def launch_command(srv: dict, exe: str, arg_string: str):
     args = split_args(arg_string or "")
     if not any(a.startswith("--bind") for a in args) and srv.get("port") and int(srv["port"]) != PORT:
         args = ["--bind", "0.0.0.0:%s" % int(srv["port"])] + args
-    if os.name == "nt":
+    if win:
         return subprocess.list2cmdline(parts) + ((" " + extra) if extra else "") + " " + \
             subprocess.list2cmdline(middle + args)
     return parts + split_args(extra) + middle + args

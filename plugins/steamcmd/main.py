@@ -24,7 +24,22 @@ KNOWN_STOP_COMMANDS = {
     "232250": ["quit"],    # TF2 (srcds)
     "222860": ["quit"],    # Left 4 Dead 2 (srcds)
     "258550": ["quit"],    # Rust
+    "105600": ["exit"],    # Terraria: "exit" saves the world first ("exit-nosave" wouldn't)
+    "343050": ["c_shutdown(true)"],   # Don't Starve Together: save, then shut down
 }
+# Server programs run without a Steam App ID (the game's own download) -> the key used above.
+EXE_GAMES = {"terrariaserver.exe": "105600", "factorio.exe": "factorio"}
+KNOWN_STOP_COMMANDS["factorio"] = ["/quit"]       # saves the map, then stops
+
+# Source-engine servers (srcds) all take "quit" and "say", whatever the game.
+SRCDS_EXES = ("srcds.exe", "srcds_win64.exe")
+
+# App ID -> console command that saves the world without stopping (before a backup).
+KNOWN_SAVE_COMMAND = {"105600": "save", "343050": "c_save()", "factorio": "/server-save"}
+
+# App ID -> seconds a clean stop may take before Tofu force-stops it (big worlds save slowly).
+KNOWN_STOP_TIMEOUT = {"380870": 120, "108600": 120,   # Project Zomboid
+                      "294420": 120}                    # 7 Days to Die: big maps save slowly
 
 # App ID -> save folders (relative to the install directory). Servers not listed
 # fall back to Tofu's folder-name heuristics; set "savePaths" on a server to override.
@@ -39,7 +54,26 @@ KNOWN_SAVE_PATHS = {
 KNOWN_BROADCAST = {
     "740": "say {message}", "730": "say {message}", "232250": "say {message}",
     "222860": "say {message}", "258550": "say {message}",
+    "105600": "say {message}", "343050": 'c_announce("{message}")',
 }
+
+
+def _exe(srv: Dict[str, Any]) -> str:
+    try:
+        from core.quick_settings import _exe_name
+        return _exe_name(srv)
+    except Exception:
+        return str(srv.get("executable") or "").replace("\\", "/").rsplit("/", 1)[-1].lower()
+
+
+def _key(srv: Dict[str, Any]) -> str:
+    """Steam App ID, or for a game started from its own download, the key in EXE_GAMES."""
+    return str(srv.get("appId") or "") or EXE_GAMES.get(_exe(srv), "")
+
+
+def _is_srcds(srv: Dict[str, Any]) -> bool:
+    exe = str(srv.get("executable") or "").replace("\\", "/").rsplit("/", 1)[-1].lower()
+    return exe in SRCDS_EXES
 
 
 def _ports_from_args(args: str):
@@ -69,46 +103,61 @@ def _rcon_profile(srv: Dict[str, Any]):
 class SteamCmdPlugin(ManagedServerPlugin):
 
     def handles(self, srv: Dict[str, Any]) -> bool:
-        return (srv.get("type") or "").lower() == "steamcmd" or bool(srv.get("appId"))
+        return ((srv.get("type") or "").lower() == "steamcmd" or bool(srv.get("appId"))
+                or (srv.get("type") or "").lower() not in ("minecraft", "vintage-story") and _exe(srv) in EXE_GAMES)
 
     def stop_commands(self, srv: Dict[str, Any]) -> List[str]:
-        known = KNOWN_STOP_COMMANDS.get(str(srv.get("appId") or ""))
+        known = KNOWN_STOP_COMMANDS.get(_key(srv))
         if known:
             return list(known)
         prof = _rcon_profile(srv)   # e.g. Palworld: Save + DoExit over RCON
-        return list(prof.get("stop") or []) if prof else []
+        if prof and prof.get("stop"):
+            return list(prof["stop"])
+        return ["quit"] if _is_srcds(srv) else []
 
     def pre_backup(self, srv: Dict[str, Any]) -> None:
         prof = _rcon_profile(srv)
         mgr = self.manager
-        if prof and prof.get("save") and mgr and mgr.is_running(srv["id"]):
+        cmd = (prof or {}).get("save") or KNOWN_SAVE_COMMAND.get(_key(srv))
+        if cmd and mgr and mgr.is_running(srv["id"]):
             try:
-                if mgr.send_console_command(srv["id"], prof["save"]).get("status") == "sent":
+                if mgr.send_console_command(srv["id"], cmd).get("status") == "sent":
                     import time
                     time.sleep(5)
             except Exception:
                 pass
 
     def stop_timeout(self, srv: Dict[str, Any]) -> int:
-        return 60
+        return KNOWN_STOP_TIMEOUT.get(str(srv.get("appId") or ""), 60)
 
     def save_paths(self, srv: Dict[str, Any]) -> List[str]:
-        return list(KNOWN_SAVE_PATHS.get(str(srv.get("appId") or ""), []))
+        out = list(KNOWN_SAVE_PATHS.get(str(srv.get("appId") or ""), []))
+        try:        # worlds kept in the Windows user's folders (Valheim, Project Zomboid ...)
+            from core import save_places
+            out += save_places.paths(srv)
+        except Exception:
+            pass
+        return out
 
     def log_candidates(self, srv: Dict[str, Any]) -> List[str]:
         d = srv.get("directory") or ""
         return [os.path.join(d, n) for n in ("server.log", "console-output.log", "output_log.txt")]
 
     def broadcast(self, srv: Dict[str, Any], message: str) -> bool:
-        tmpl = KNOWN_BROADCAST.get(str(srv.get("appId") or ""))
+        tmpl = KNOWN_BROADCAST.get(_key(srv))
         if not tmpl:
             prof = _rcon_profile(srv)
             tmpl = prof.get("broadcast") if prof else None
+        if not tmpl and _is_srcds(srv):
+            tmpl = "say {message}"
         mgr = self.manager
         if not tmpl or not mgr:
             return False
+        text = " ".join(str(message).split())
+        if '"{message}"' in tmpl:
+            text = text.replace('"', "'")         # the message sits inside quotes in this command
         try:
-            return mgr.send_console_command(srv["id"], tmpl.replace("{message}", message)).get("status") == "sent"
+            return mgr.send_console_command(srv["id"], tmpl.replace("{message}", text)).get("status") == "sent"
         except Exception:
             return False
 
@@ -118,9 +167,14 @@ class SteamCmdPlugin(ManagedServerPlugin):
         game, query = _ports_from_args(srv.get("launchArgs") or "")
         game = srv.get("port") or game
         candidates = []
-        for p in (srv.get("queryPort"), query, (game + 1) if game else None, game, 27015):
-            if p and p not in candidates:
-                candidates.append(int(p))
+        own = [p for p in (srv.get("queryPort"), query) if p]
+        others = self._ports_of_other_servers(srv)
+        for p in own + [(game + 1) if game else None, game, 27015]:
+            if not p or int(p) in candidates:
+                continue
+            if p not in own and int(p) in others:
+                continue    # a guess that is another server's port would read that server's players
+            candidates.append(int(p))
         known = (self._query_port_cache or {}).get(srv["id"])
         if known in candidates:
             candidates.remove(known)
@@ -153,6 +207,26 @@ class SteamCmdPlugin(ManagedServerPlugin):
                     return {"count": info["players"], "max": info["max_players"], "names": names}
         return self._rcon_players(srv)
 
+    def _ports_of_other_servers(self, srv: Dict[str, Any]) -> set:
+        """Ports the other servers on this PC use (their game and query ports)."""
+        out = set()
+        try:
+            servers = self.manager.load_servers() if self.manager else []
+        except Exception:
+            servers = []
+        for o in servers:
+            if not isinstance(o, dict) or o.get("id") == srv.get("id"):
+                continue
+            g, q = _ports_from_args(o.get("launchArgs") or "")
+            g = o.get("port") or g
+            for p in (o.get("queryPort"), q, g, (int(g) + 1) if g else None):
+                try:
+                    if p:
+                        out.add(int(p))
+                except (TypeError, ValueError):
+                    pass
+        return out
+
     def _rcon_players(self, srv: Dict[str, Any]):
         """No Steam query answer: ask over RCON (ListPlayers / ShowPlayers) if it's set up."""
         from core import rcon_config
@@ -160,16 +234,17 @@ class SteamCmdPlugin(ManagedServerPlugin):
         if not prof or not prof.get("players") or not rcon_config.info(srv):
             return None
         try:
-            names = rcon_config.parse_players(rcon_config.key_for(srv), rcon_config.send(srv, prof["players"], timeout=5))
+            rows = rcon_config.parse_player_rows(rcon_config.key_for(srv),
+                                                 rcon_config.send(srv, prof["players"], timeout=5))
         except Exception:
             return None
-        if names is None:
+        if rows is None:
             return None
         mx = srv.get("maxPlayers")
         if mx is None:
             from core.quick_settings import max_players
             mx = max_players(srv)
-        return {"count": len(names), "max": mx, "names": [{"name": n} for n in names]}
+        return {"count": len(rows), "max": mx, "names": rows}
 
     _query_port_cache: Dict[str, int] = {}
 

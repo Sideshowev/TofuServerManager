@@ -12,6 +12,8 @@ import customtkinter as ctk
 
 from core.checklist import DONE, NEEDS, progress
 
+LOADING = "Checking\u2026"   # placeholder until the first status arrives
+
 ICONS = {DONE: ("✓", "#1F4A31", "#7FE8A6"),     # tick on dark green
          NEEDS: ("!", "#F2B544", "#1A1305"),          # exclamation on gold
          "todo": ("", "#2A2E38", "#8C95A6")}          # empty ring
@@ -94,7 +96,7 @@ class ServerOverview(ctk.CTkScrollableFrame):
         top.pack(fill="x", padx=6, pady=(4, 14))
         self.dot = ctk.CTkLabel(top, text="●", width=16, text_color=t["status_inactive"], font=("Segoe UI", 14))
         self.dot.pack(side="left")
-        self.state_lbl = ctk.CTkLabel(top, text="", anchor="w", text_color=t["text_light"],
+        self.state_lbl = ctk.CTkLabel(top, text=LOADING, anchor="w", text_color=t["text_light"],
                                       font=("Bahnschrift SemiBold", 21, "bold"))
         self.state_lbl.pack(side="left", padx=(6, 12))
         self.sub_lbl = ctk.CTkLabel(top, text="", anchor="w", text_color=t["text_muted"], font=("Segoe UI", 13))
@@ -125,6 +127,10 @@ class ServerOverview(ctk.CTkScrollableFrame):
         self.progress_lbl.pack(side="right")
         self.rows: List[ChecklistRow] = []
         self._rows_box = ready
+        # shown until the first checklist arrives, so the card is never just blank
+        self.wait_lbl = ctk.CTkLabel(ready, text="Checking this server\u2026", anchor="w",
+                                     text_color=t["text_muted"], font=("Segoe UI", 13))
+        self.wait_lbl.pack(fill="x", padx=20, pady=(6, 18))
         self._on_action = on_action
 
         # right column: playing now + more
@@ -134,7 +140,7 @@ class ServerOverview(ctk.CTkScrollableFrame):
         play.pack(fill="x")
         ctk.CTkLabel(play, text="Playing now", anchor="w", text_color=t["text_light"],
                      font=("Bahnschrift SemiBold", 18, "bold")).pack(fill="x", padx=20, pady=(18, 4))
-        self.play_lbl = ctk.CTkLabel(play, text="", anchor="w", justify="left", text_color=t["text_muted"],
+        self.play_lbl = ctk.CTkLabel(play, text=LOADING, anchor="w", justify="left", text_color=t["text_muted"],
                                      font=("Segoe UI", 13), wraplength=260)
         self.play_lbl.pack(fill="x", padx=20, pady=(0, 18))
         more = ctk.CTkFrame(right, fg_color=t["bg_dark"], corner_radius=14)
@@ -164,7 +170,7 @@ class ServerOverview(ctk.CTkScrollableFrame):
         state = st.get("state") or ("running" if st.get("isRunning") else "stopped")
         running = bool(st.get("isRunning"))
         verdict = (reach or {}).get("verdict")
-        busy = state in ("starting", "updating", "stopping", "restarting")
+        busy = state in ("starting", "updating", "stopping", "restarting", "restoring")
         if running and verdict in ("blocked", "cgnat"):
             label, color = "Online, but closed", t["warning"]
         elif state == "crashed":
@@ -212,6 +218,9 @@ class ServerOverview(ctk.CTkScrollableFrame):
             self._restart_on = False
 
     def show_items(self, items: List[dict]):
+        if self.wait_lbl is not None:
+            self.wait_lbl.destroy()
+            self.wait_lbl = None
         while len(self.rows) < len(items):
             row = ChecklistRow(self._rows_box, self.theme, self._on_action)
             row.pack(fill="x", padx=20, pady=(12, 0 if len(self.rows) < len(items) - 1 else 18))

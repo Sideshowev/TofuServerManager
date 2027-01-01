@@ -4,6 +4,7 @@ See core/bring_here.py."""
 
 from __future__ import annotations
 
+import threading
 import time
 from tkinter import filedialog, messagebox
 
@@ -40,6 +41,8 @@ class BringHereWindow(ctk.CTkToplevel):
         self.status.pack(fill="x", padx=18)
         btns = ctk.CTkFrame(self, fg_color="transparent")
         btns.pack(fill="x", padx=16, pady=(4, 14))
+        from core.window_fit import keep_on_screen
+        keep_on_screen(self.list, self.status, btns)
         self.go = ctk.CTkButton(btns, text="Bring here", fg_color=t["accent_blue"], command=self._start)
         self.go.pack(side="right")
         ctk.CTkButton(btns, text="Close", fg_color="transparent", border_width=1, border_color=t["border"],
@@ -68,17 +71,37 @@ class BringHereWindow(ctk.CTkToplevel):
         if p:
             self.base.set(p)
 
-    def _scan(self):
+    def _scan(self, keep_status=None):
+        """Look in the folder off the window thread: a NAS or another PC that's
+        asleep can take a while to answer, and the window must not freeze."""
         for w in self.list.winfo_children():
             w.destroy()
         self.checks.clear()
-        if not self.folder.get():
+        self._scan_no = getattr(self, "_scan_no", 0) + 1
+        no, folder = self._scan_no, self.folder.get()
+        if not folder:
             self.status.configure(text="Pick the folder the backups were copied to (the old PC's "
                                        "\"Also copy backups to\" folder).")
             return
-        self.status.configure(text="Looking in %s…" % self.folder.get())
-        self.update_idletasks()
-        res = bring_here.scan(self.mgr, self.folder.get())
+        self.status.configure(text="Looking in %s…" % folder)
+
+        def work():
+            try:
+                res = bring_here.scan(self.mgr, folder)
+            except Exception as e:      # noqa: BLE001 - shown in the window
+                res = {"error": str(e)}
+            try:
+                self.after(0, lambda: self._show_scan(res, no, keep_status))
+            except Exception:           # the window was closed meanwhile
+                pass
+        threading.Thread(target=work, daemon=True, name="bring-here-scan").start()
+
+    def _show_scan(self, res, no, keep_status=None):
+        try:
+            if not self.winfo_exists() or no != self._scan_no:
+                return      # closed, or a newer look (another folder) is under way
+        except Exception:
+            return
         if res.get("error"):
             self.status.configure(text=res["error"])
             return
@@ -104,6 +127,8 @@ class BringHereWindow(ctk.CTkToplevel):
             ctk.CTkLabel(row, text=info, anchor="e", justify="right", wraplength=360,
                          text_color=t["text_muted"]).pack(side="right", padx=10)
             self.checks[e["key"]] = var
+        if keep_status:
+            self.status.configure(text=keep_status)
 
     def _start(self):
         picks = [{"key": k} for k, v in self.checks.items() if v.get()]
@@ -145,6 +170,4 @@ class BringHereWindow(ctk.CTkToplevel):
         self._scan_keep_status()
 
     def _scan_keep_status(self):
-        text = self.status.cget("text")
-        self._scan()
-        self.status.configure(text=text)
+        self._scan(keep_status=self.status.cget("text"))

@@ -251,7 +251,8 @@ def pretty(cls: str) -> str:
     import re
     s = re.sub(r"^(PrimalItem(Resource|Armor|Consumable|Ammo|Structure)?_|PrimalItem_Weapon)", "", cls or "")
     s = re.sub(r"(_Character)?(_BP)?(_ASA)?_C$", "", s)
-    s = s.replace("_", " ").strip()
+    s = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", s.replace("_", " "))     # ClothPants -> Cloth Pants
+    s = re.sub(r"\s+", " ", s).strip()
     return s or (cls or "")
 
 
@@ -259,4 +260,5 @@ def as_json() -> dict:
     return {"creatures": [{"name": n, "cls": c, "group": g} for n, c, g in CREATURES],
             "items": [{"name": n, "cls": c, "group": g} for n, c, g in ITEMS],
             "crates": [{"name": n, "cls": c, "group": g, "kind": k} for n, c, g, k in CRATES],
-            "quality": [{"name": n, "value": v} for n, v in QUALITY_TIERS]}
+            "quality": [{"name": n, "value": v} for n, v in QUALITY_TIERS],
+            "engrams": __import__("core.ark_engrams", fromlist=["catalog"]).catalog()}

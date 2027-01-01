@@ -82,6 +82,15 @@ def read_properties(directory: str) -> Dict[str, str]:
     return out
 
 
+def local_address(srv: dict) -> str:
+    """Where Tofu can reach the server on this PC. Usually 127.0.0.1, but a server.properties with
+    server-ip set (to the PC's LAN address, say) only listens there."""
+    ip = (read_properties(srv.get("directory") or "").get("server-ip") or "").strip()
+    if not ip or ip in ("0.0.0.0", "::", "*") or any(c.isspace() for c in ip):
+        return "127.0.0.1"
+    return ip
+
+
 def game_port(srv: dict) -> int:
     props = read_properties(srv.get("directory") or "")
     try:
@@ -102,25 +111,54 @@ def _java_exe_name() -> str:
     return "java.exe" if os.name == "nt" else "java"
 
 
-def java_major(java_exe: str) -> Optional[int]:
-    """Major version of a java executable (from the JDK/JRE "release" file, else java -version)."""
+def java_info(java_exe: str) -> tuple:
+    """(major version, 32 or 64 or None) of a java executable, from the JDK/JRE "release" file,
+    else one run of java -version."""
     home = os.path.dirname(os.path.dirname(os.path.abspath(java_exe)))
+    major = bits = None
     try:
         with open(os.path.join(home, "release"), encoding="utf-8", errors="replace") as f:
-            m = re.search(r'JAVA_VERSION="([^"]+)"', f.read())
-        if m:
-            return _major(m.group(1))
+            text = f.read()
+        m = re.search(r'JAVA_VERSION="([^"]+)"', text)
+        major = _major(m.group(1)) if m else None
+        a = re.search(r'OS_ARCH="([^"]+)"', text)
+        if a:
+            bits = _arch_bits(a.group(1))
     except OSError:
         pass
-    try:
-        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-        p = subprocess.run([java_exe, "-version"], capture_output=True, timeout=15, creationflags=flags)
-        m = re.search(r'version "([^"]+)"', (p.stderr or p.stdout or b"").decode("utf-8", "replace"))
-        if m:
-            return _major(m.group(1))
-    except Exception:
-        pass
+    if major is None or bits is None:
+        try:
+            flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            p = subprocess.run([java_exe, "-version"], capture_output=True, timeout=15, creationflags=flags)
+            out = (p.stderr or p.stdout or b"").decode("utf-8", "replace")
+            m = re.search(r'version "([^"]+)"', out)
+            if major is None and m:
+                major = _major(m.group(1))
+            if bits is None and out:
+                bits = 64 if "64-Bit" in out else 32 if re.search(r"Client VM|32-Bit", out) else None
+        except Exception:
+            pass
+    return major, bits
+
+
+def _arch_bits(arch: str) -> Optional[int]:
+    a = arch.strip().lower()
+    if a in ("i386", "i486", "i586", "i686", "x86", "arm", "armhf"):
+        return 32
+    if a in ("amd64", "x86_64", "x64", "aarch64", "arm64", "ppc64le", "s390x"):
+        return 64
     return None
+
+
+def java_major(java_exe: str) -> Optional[int]:
+    """Major version of a java executable (from the JDK/JRE "release" file, else java -version)."""
+    return java_info(java_exe)[0]
+
+
+def _os_is_64bit() -> bool:
+    import platform
+    m = (os.environ.get("PROCESSOR_ARCHITEW6432") or platform.machine() or "").lower()
+    return "64" in m
 
 
 def _major(v: str) -> Optional[int]:
@@ -139,11 +177,12 @@ def find_javas(extra: Optional[List[str]] = None) -> List[dict]:
     if jh:
         cands.append(os.path.join(jh, "bin", name))
     if os.name == "nt":
-        for root in {os.environ.get("ProgramFiles", r"C:\Program Files"),
-                     os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"),
-                     os.environ.get("ProgramW6432", r"C:\Program Files")}:
-            if not root:
-                continue
+        roots = []          # a list, so the same Java wins every time (a set's order can change)
+        for root in (os.environ.get("ProgramW6432"), os.environ.get("ProgramFiles", r"C:\Program Files"),
+                     os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")):
+            if root and os.path.normcase(root) not in [os.path.normcase(r) for r in roots]:
+                roots.append(root)
+        for root in roots:
             for vendor in ("Java", "Eclipse Adoptium", "Eclipse Foundation", "Microsoft", "Zulu",
                            "Amazon Corretto", "BellSoft", "Semeru", "AdoptOpenJDK", "Temurin"):
                 cands += glob.glob(os.path.join(root, vendor, "*", "bin", name))
@@ -163,7 +202,8 @@ def find_javas(extra: Optional[List[str]] = None) -> List[dict]:
         if key in seen or not os.path.isfile(c):
             continue
         seen.add(key)
-        out.append({"path": c, "major": java_major(c)})
+        major, bits = java_info(c)
+        out.append({"path": c, "major": major, "bits": bits})
     return out
 
 
@@ -171,6 +211,10 @@ def pick_java(required: int, javas: Optional[List[dict]] = None) -> Optional[str
     """Best java for a required major: exact match, else the oldest newer one.
     Java 8 servers (old Forge) only take Java 8."""
     javas = find_javas() if javas is None else javas
+    if _os_is_64bit():
+        # a 32-bit Java can only use about 1.5 GB, so a server given more memory won't start
+        # ("Could not reserve enough space for object heap"); Tofu downloads a 64-bit one instead
+        javas = [j for j in javas if j.get("bits") != 32]
     exact = [j for j in javas if j.get("major") == required]
     if exact:
         return exact[0]["path"]
@@ -281,8 +325,9 @@ def resolve_java(srv: dict) -> str:
     return found
 
 
-def launch_command(srv: dict, exe: str, arg_string: str):
+def launch_command(srv: dict, exe: str, arg_string: str, windows=None):
     """The Popen command for a Minecraft server, or None if this isn't one."""
+    win = (os.name == "nt") if windows is None else windows
     low = exe.lower()
     tokens = None
     if low.endswith(".jar"):
@@ -291,7 +336,7 @@ def launch_command(srv: dict, exe: str, arg_string: str):
         tokens = _argfile_tokens(exe)
         if not tokens:
             return None
-        if os.name != "nt":
+        if not win:
             tokens = [t.replace("win_args.txt", "unix_args.txt") for t in tokens]
         middle = tokens
     else:
@@ -300,7 +345,7 @@ def launch_command(srv: dict, exe: str, arg_string: str):
     extra = (srv.get("javaArgs") or "").strip()
     args = (arg_string or "").strip() or "nogui"
     parts = [java] + memory_args(srv)
-    if os.name == "nt":
+    if win:
         cmd = subprocess.list2cmdline(parts)
         if extra:
             cmd += " " + extra
@@ -311,7 +356,7 @@ def launch_command(srv: dict, exe: str, arg_string: str):
 
 def start_bat_line(srv: dict, exe: str, arg_string: str) -> Optional[str]:
     try:
-        cmd = launch_command(srv, exe, arg_string)
+        cmd = launch_command(srv, exe, arg_string, windows=True)
     except Exception:
         return None
     return cmd if isinstance(cmd, str) else (subprocess.list2cmdline(cmd) if cmd else None)

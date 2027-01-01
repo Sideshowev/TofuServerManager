@@ -218,6 +218,10 @@ class PluginBase:
         """Flush world data to disk before a backup (e.g. an autosave command)."""
         return None
 
+    def post_backup(self, srv: Dict[str, Any]) -> None:
+        """Runs after every backup that pre_backup ran for, even a failed one (e.g. autosave back on)."""
+        return None
+
     def save_paths(self, srv: Dict[str, Any]) -> List[str]:
         """Folders (absolute, or relative to the server directory) holding world/save data."""
         return []
@@ -241,7 +245,8 @@ class PluginBase:
 
     def player_log_patterns(self, srv: Dict[str, Any]) -> Dict[str, List[str]]:
         """For games with no query protocol: {"join": [...], "leave": [...]} regexes
-        with a (?P<name>...) group, matched against the console/game log."""
+        with a (?P<name>...) group, matched against the console/game log. An optional
+        "ignore" list skips lines first (chat), so what a player types can't fake a leave."""
         return {}
 
 

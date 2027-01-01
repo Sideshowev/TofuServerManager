@@ -52,17 +52,19 @@ def open_watchdog_dialog(app, theme):
         side="left", padx=8)
     ctk.CTkButton(row, text="Test", width=70, fg_color=t["border"], command=lambda: test()).pack(side="left")
     result = note("Leave blank on the server PC itself.")
-    hook = bool(mgr.get_setting("alert_webhook_url", ""))
-    note("Discord webhook on this PC: %s" % ("set ✅" if hook else
-         "not set - add one in Settings > Discord alerts, or the warning only goes to the log"),
+    hook = bool(mgr.get_setting("alert_webhook_url", "") or mgr.get_setting("alert_push_urls", "")
+                or (mgr.get_setting("alert_email_to", "") and mgr.get_setting("alert_smtp_host", "")))
+    note("Where the warning goes from this PC: %s" % ("set ✅" if hook else
+         "nowhere yet - add a Discord webhook or your phone in Settings > Alerts, or the warning "
+         "only goes to the log"),
          t["text_muted"] if hook else t["warning"])
 
     def fw():
-        from core.hosting import run_elevated
-        if not run_elevated(heartbeat.firewall_commands(port)):
-            app._show_status("Windows didn't add the firewall rule (prompt declined?)")
-        else:
-            app._show_status("Firewall rule for the alive-check page added")
+        from core.hosting import open_firewall, FIREWALL_TEXT
+        cmds = heartbeat.firewall_commands(port)
+        app._run_bg("Opening Windows Firewall for the alive-check page...",
+                    lambda: open_firewall(cmds, heartbeat.FIREWALL_RULE),
+                    on_done=lambda state: app._show_status(FIREWALL_TEXT[state] % "the alive-check page"))
 
     def test():
         h = host_var.get().strip()
@@ -94,6 +96,8 @@ def open_watchdog_dialog(app, theme):
 
     btns = ctk.CTkFrame(dlg, fg_color="transparent")
     btns.pack(fill="x", padx=16, pady=(4, 14))
+    from core.window_fit import keep_on_screen
+    keep_on_screen(body, btns)
     ctk.CTkButton(btns, text="Close", fg_color="transparent", border_width=1, border_color=t["border"],
                   command=dlg.destroy).pack(side="right")
     ctk.CTkButton(btns, text="Save", fg_color=t["success"], command=save).pack(side="right", padx=6)

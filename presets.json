@@ -85,28 +85,6 @@
       }
     },
     {
-      "name": "America's Army 3",
-      "type": "steamcmd",
-      "appId": "13180",
-      "port": null,
-      "executable": null,
-      "config_files": [],
-      "description": "America's Army 3 dedicated server",
-      "anonymous_login": false,
-      "category": "other"
-    },
-    {
-      "name": "America's Army: Proving Grounds",
-      "type": "steamcmd",
-      "appId": "203300",
-      "port": null,
-      "executable": null,
-      "config_files": [],
-      "description": "America's Army: Proving Grounds dedicated server",
-      "anonymous_login": false,
-      "category": "other"
-    },
-    {
       "name": "Among Us (Impostor)",
       "type": "custom",
       "appId": null,
@@ -139,8 +117,8 @@
       "name": "ARMA 2",
       "type": "steamcmd",
       "appId": "33905",
-      "port": null,
-      "executable": null,
+      "port": 2302,
+      "executable": "arma2server.exe",
       "config_files": [],
       "description": "ARMA 2 dedicated server",
       "anonymous_login": false,
@@ -150,8 +128,8 @@
       "name": "Arma 2: Operation Arrowhead",
       "type": "steamcmd",
       "appId": "33935",
-      "port": null,
-      "executable": null,
+      "port": 2302,
+      "executable": "arma2oaserver.exe",
       "config_files": [],
       "description": "Arma 2: Operation Arrowhead dedicated server",
       "anonymous_login": false,
@@ -162,7 +140,7 @@
       "type": "steamcmd",
       "appId": "233780",
       "port": 2302,
-      "executable": "arma3server.exe",
+      "executable": "arma3server_x64.exe",
       "config_files": [
         "server.cfg"
       ],
@@ -211,9 +189,9 @@
     {
       "name": "Astro Colony",
       "type": "steamcmd",
-      "appId": "2934900",
+      "appId": "2662210",
       "port": 7777,
-      "executable": "AstroColony/Binaries/Win64/AstroColonyServer.exe",
+      "executable": "AstroColonyServer.exe",
       "config_files": [],
       "description": "Space colony automation",
       "anonymous_login": true,
@@ -304,7 +282,7 @@
       "executable": "srcds.exe",
       "config_files": [],
       "description": "BrainBread 2 dedicated server",
-      "anonymous_login": false,
+      "anonymous_login": true,
       "category": "other"
     },
     {
@@ -334,19 +312,19 @@
       "name": "Brink",
       "type": "steamcmd",
       "appId": "72780",
-      "port": null,
-      "executable": null,
+      "port": 27015,
+      "executable": "brink.exe",
       "config_files": [],
       "description": "Brink dedicated server",
-      "anonymous_login": false,
+      "anonymous_login": true,
       "category": "other"
     },
     {
       "name": "Call of Duty: Modern Warfare 3",
       "type": "steamcmd",
       "appId": "42750",
-      "port": null,
-      "executable": null,
+      "port": 27015,
+      "executable": "iw5mp_server.exe",
       "config_files": [],
       "description": "Call of Duty: Modern Warfare 3 dedicated server",
       "anonymous_login": false,
@@ -390,21 +368,21 @@
       "name": "Chivalry: Medieval Warfare",
       "type": "steamcmd",
       "appId": "220070",
-      "port": 27015,
-      "executable": "CMW.exe",
+      "port": 7777,
+      "executable": "Binaries/Win64/UDKLogging.exe",
       "config_files": [
         "UDKGame/Config/DefaultEngine.ini"
       ],
       "description": "Chivalry Medieval Warfare server (needs Steam account)",
-      "anonymous_login": false,
+      "anonymous_login": true,
       "category": "shooter"
     },
     {
       "name": "Citadel: Forged with Fire",
       "type": "steamcmd",
       "appId": "489650",
-      "port": 7777,
-      "executable": "CitadelServer.exe",
+      "port": 27015,
+      "executable": "Citadel/Binaries/Win64/CitadelServer-Win64-Shipping.exe",
       "config_files": [],
       "description": "Magic sandbox survival",
       "anonymous_login": true,
@@ -415,7 +393,7 @@
       "name": "Colony Survival",
       "type": "steamcmd",
       "appId": "748090",
-      "port": 27004,
+      "port": 27005,
       "executable": "colonyserver.exe",
       "config_files": [],
       "description": "Colony building and defence",
@@ -426,12 +404,12 @@
     {
       "name": "Contagion",
       "type": "steamcmd",
-      "appId": "238430",
+      "appId": "293030",
       "port": 27015,
-      "executable": "srcds.exe",
+      "executable": "contagionds.exe",
       "config_files": [],
       "description": "Contagion dedicated server",
-      "anonymous_login": false,
+      "anonymous_login": true,
       "category": "shooter"
     },
     {
@@ -457,7 +435,8 @@
       ],
       "description": "Counter-Strike 1.6 server",
       "anonymous_login": true,
-      "category": "shooter"
+      "category": "shooter",
+      "args": "-game cstrike"
     },
     {
       "name": "Counter-Strike: Condition Zero",
@@ -468,7 +447,8 @@
       "config_files": [],
       "description": "Counter-Strike: Condition Zero dedicated server",
       "anonymous_login": true,
-      "category": "other"
+      "category": "other",
+      "args": "-game czero"
     },
     {
       "name": "Counter-Strike: Global Offensive",
@@ -499,7 +479,7 @@
       "type": "steamcmd",
       "appId": "1670340",
       "port": 6587,
-      "executable": null,
+      "executable": "Craftopia.exe",
       "config_files": [],
       "description": "Craftopia dedicated server",
       "anonymous_login": true,
@@ -532,8 +512,8 @@
       "name": "Dark Messiah of Might & Magic",
       "type": "steamcmd",
       "appId": "2145",
-      "port": null,
-      "executable": null,
+      "port": 27015,
+      "executable": "srcds.exe",
       "config_files": [],
       "description": "Dark Messiah of Might & Magic dedicated server",
       "anonymous_login": false,
@@ -559,7 +539,8 @@
       "config_files": [],
       "description": "Day of Defeat dedicated server",
       "anonymous_login": true,
-      "category": "other"
+      "category": "other",
+      "args": "-game dod"
     },
     {
       "name": "Day of Defeat: Source",
@@ -617,11 +598,11 @@
       "name": "Dead Matter",
       "type": "steamcmd",
       "appId": "2584780",
-      "port": 7777,
-      "executable": "DeadMatter/Binaries/Win64/DeadMatterServer-Win64-Test.exe",
+      "port": 27015,
+      "executable": "DeadMatterServer.exe",
       "config_files": [],
       "description": "Zombie survival shooter",
-      "anonymous_login": true,
+      "anonymous_login": false,
       "category": "survival",
       "popular": false
     },
@@ -634,14 +615,15 @@
       "config_files": [],
       "description": "Deathmatch Classic dedicated server",
       "anonymous_login": true,
-      "category": "other"
+      "category": "other",
+      "args": "-game dmc"
     },
     {
       "name": "Dino D-Day",
       "type": "steamcmd",
       "appId": "70010",
-      "port": null,
-      "executable": null,
+      "port": 27015,
+      "executable": "srcds.exe",
       "config_files": [],
       "description": "Dino D-Day dedicated server",
       "anonymous_login": false,
@@ -692,17 +674,6 @@
       "category": "sandbox"
     },
     {
-      "name": "Eden Star",
-      "type": "steamcmd",
-      "appId": "419790",
-      "port": null,
-      "executable": null,
-      "config_files": [],
-      "description": "Eden Star dedicated server",
-      "anonymous_login": false,
-      "category": "survival"
-    },
-    {
       "name": "Empires",
       "type": "steamcmd",
       "appId": "460040",
@@ -729,7 +700,7 @@
       "name": "Enshrouded",
       "type": "steamcmd",
       "appId": "2278520",
-      "port": 15636,
+      "port": 15637,
       "executable": "enshrouded_server.exe",
       "config_files": [
         "enshrouded_server.json"
@@ -754,8 +725,8 @@
       "name": "Euro Truck Simulator 2",
       "type": "steamcmd",
       "appId": "1948160",
-      "port": null,
-      "executable": null,
+      "port": 27015,
+      "executable": "bin/win_x64/eurotrucks2_server.exe",
       "config_files": [],
       "description": "Euro Truck Simulator 2 dedicated server",
       "anonymous_login": true,
@@ -775,7 +746,7 @@
       "category": "survival",
       "manual": {
         "url": "https://factorio.com/download",
-        "how": "Download the Windows zip of Factorio (needs your Factorio account) and unzip it into this folder. Create a save first (or use --create), then the server loads the newest save."
+        "how": "Download the Windows zip of Factorio (needs your Factorio account) and unzip it into this folder. Tofu makes a first map when the server starts for the first time, then always loads the newest save."
       },
       "args": "--start-server-load-latest"
     },
@@ -846,7 +817,7 @@
       "type": "steamcmd",
       "appId": "476400",
       "port": 7777,
-      "executable": null,
+      "executable": "GroundBranch/Binaries/Win64/GroundBranchServer-Win64-Shipping.exe",
       "config_files": [],
       "description": "Ground Branch dedicated server",
       "anonymous_login": true,
@@ -861,7 +832,8 @@
       "config_files": [],
       "description": "Half-Life dedicated server",
       "anonymous_login": true,
-      "category": "other"
+      "category": "other",
+      "args": "-game valve"
     },
     {
       "name": "Half-Life 2: Deathmatch",
@@ -885,7 +857,8 @@
       "config_files": [],
       "description": "Half-Life: Opposing Force dedicated server",
       "anonymous_login": true,
-      "category": "other"
+      "category": "other",
+      "args": "-game gearbox"
     },
     {
       "name": "HL Deathmatch: Source",
@@ -1039,23 +1012,12 @@
       "name": "Killing Floor",
       "type": "steamcmd",
       "appId": "215350",
-      "port": null,
-      "executable": null,
+      "port": 7707,
+      "executable": "System/UCC.exe",
       "config_files": [],
       "description": "Killing Floor dedicated server",
       "anonymous_login": false,
       "category": "shooter"
-    },
-    {
-      "name": "Kingdoms Rise",
-      "type": "steamcmd",
-      "appId": "265360",
-      "port": 27015,
-      "executable": "srcds.exe",
-      "config_files": [],
-      "description": "Kingdoms Rise dedicated server",
-      "anonymous_login": true,
-      "category": "other"
     },
     {
       "name": "Lambda Wars",
@@ -1072,8 +1034,8 @@
       "name": "Last Oasis",
       "type": "steamcmd",
       "appId": "920720",
-      "port": null,
-      "executable": null,
+      "port": 5555,
+      "executable": "MistServer.exe",
       "config_files": [],
       "description": "Last Oasis dedicated server",
       "anonymous_login": true,
@@ -1096,8 +1058,8 @@
       "name": "Life is Feudal: Your Own",
       "type": "steamcmd",
       "appId": "320850",
-      "port": null,
-      "executable": null,
+      "port": 28000,
+      "executable": "ddctd_cm_yo_server.exe",
       "config_files": [],
       "description": "Life is Feudal: Your Own dedicated server",
       "anonymous_login": true,
@@ -1226,7 +1188,7 @@
       "name": "Myth of Empires",
       "type": "steamcmd",
       "appId": "1794810",
-      "port": 7777,
+      "port": 11888,
       "executable": "MOE/Binaries/Win64/MOEServer.exe",
       "config_files": [],
       "description": "Myth of Empires dedicated server",
@@ -1237,11 +1199,11 @@
       "name": "Natural Selection 2",
       "type": "steamcmd",
       "appId": "4940",
-      "port": null,
-      "executable": null,
+      "port": 27015,
+      "executable": "Server.exe",
       "config_files": [],
       "description": "Natural Selection 2 dedicated server",
-      "anonymous_login": false,
+      "anonymous_login": true,
       "category": "other"
     },
     {
@@ -1296,7 +1258,7 @@
       "executable": "NWX/Binaries/Win64/NWXServer-Win64-Shipping.exe",
       "config_files": [],
       "description": "Gaslamp fantasy survival crafting",
-      "anonymous_login": false,
+      "anonymous_login": true,
       "category": "survival",
       "popular": false
     },
@@ -1308,7 +1270,7 @@
       "executable": "srcds.exe",
       "config_files": [],
       "description": "No More Room in Hell dedicated server",
-      "anonymous_login": false,
+      "anonymous_login": true,
       "category": "shooter"
     },
     {
@@ -1339,7 +1301,7 @@
       "type": "steamcmd",
       "appId": "111710",
       "port": 27015,
-      "executable": "srcds.exe",
+      "executable": "ndsrv.exe",
       "config_files": [],
       "description": "Nuclear Dawn dedicated server",
       "anonymous_login": true,
@@ -1362,7 +1324,7 @@
       "type": "custom",
       "appId": null,
       "port": 7777,
-      "executable": "omp-server.exe",
+      "executable": "Server/omp-server.exe",
       "config_files": [],
       "description": "San Andreas multiplayer (SA-MP compatible)",
       "anonymous_login": true,
@@ -1441,18 +1403,6 @@
       "args": "-Port=7777"
     },
     {
-      "name": "Pavlov",
-      "type": "steamcmd",
-      "appId": "622970",
-      "port": 7777,
-      "executable": "PavlovServer.exe",
-      "config_files": [],
-      "description": "Pavlov dedicated server",
-      "anonymous_login": true,
-      "category": "shooter",
-      "popular": true
-    },
-    {
       "name": "PixARK",
       "type": "steamcmd",
       "appId": "824360",
@@ -1481,7 +1431,7 @@
       "type": "steamcmd",
       "appId": "374040",
       "port": 16365,
-      "executable": "pk_dedicated_server.exe",
+      "executable": "dedicated_server/pk_dedicated_server.exe",
       "config_files": [],
       "description": "Co-op action RPG sandbox (needs a Steam account that owns it)",
       "anonymous_login": false,
@@ -1579,8 +1529,8 @@
       "name": "Red Orchestra Windows",
       "type": "steamcmd",
       "appId": "223240",
-      "port": null,
-      "executable": null,
+      "port": 7757,
+      "executable": "System/ucc.exe",
       "config_files": [],
       "description": "Red Orchestra Windows dedicated server",
       "anonymous_login": false,
@@ -1608,7 +1558,7 @@
       "type": "steamcmd",
       "appId": "329740",
       "port": 25787,
-      "executable": null,
+      "executable": "reflexded.exe",
       "config_files": [],
       "description": "Reflex dedicated server",
       "anonymous_login": true,
@@ -1619,17 +1569,17 @@
       "type": "steamcmd",
       "appId": "381690",
       "port": null,
-      "executable": null,
+      "executable": "Server.exe",
       "config_files": [],
       "description": "Reign Of Kings dedicated server",
-      "anonymous_login": false,
+      "anonymous_login": true,
       "category": "survival"
     },
     {
       "name": "Renown",
       "type": "steamcmd",
       "appId": "1512690",
-      "port": 14001,
+      "port": 7777,
       "executable": "Renown_Combat/Binaries/Win64/Renown_CombatServer-Win64-Shipping.exe",
       "config_files": [],
       "description": "Medieval melee combat",
@@ -1658,7 +1608,8 @@
       "config_files": [],
       "description": "Ricochet dedicated server",
       "anonymous_login": true,
-      "category": "other"
+      "category": "other",
+      "args": "-game ricochet"
     },
     {
       "name": "Rising Storm 2: Vietnam",
@@ -1737,8 +1688,8 @@
       "name": "Serious Sam 3",
       "type": "steamcmd",
       "appId": "41080",
-      "port": null,
-      "executable": null,
+      "port": 27015,
+      "executable": "Bin/Sam3_DedicatedServer.exe",
       "config_files": [],
       "description": "Serious Sam 3 dedicated server",
       "anonymous_login": false,
@@ -1747,9 +1698,9 @@
     {
       "name": "Serious Sam Classics: Revolution",
       "type": "steamcmd",
-      "appId": "41005",
+      "appId": "227780",
       "port": null,
-      "executable": null,
+      "executable": "Bin/DedicatedServer.exe",
       "config_files": [],
       "description": "Serious Sam Classics: Revolution dedicated server",
       "anonymous_login": false,
@@ -1793,7 +1744,7 @@
       "type": "steamcmd",
       "appId": "266910",
       "port": null,
-      "executable": null,
+      "executable": "bin/Sniper3_PC-CLI_Submission_Win32.exe",
       "config_files": [],
       "description": "Sniper Elite 3 dedicated server",
       "anonymous_login": false,
@@ -1804,7 +1755,7 @@
       "type": "steamcmd",
       "appId": "208050",
       "port": null,
-      "executable": null,
+      "executable": "bin/SniperEliteV2CLI.exe",
       "config_files": [],
       "description": "Sniper Elite V2 dedicated server",
       "anonymous_login": false,
@@ -1870,7 +1821,7 @@
       "type": "steamcmd",
       "appId": "211820",
       "port": 21025,
-      "executable": "starbound_server.exe",
+      "executable": "win64/starbound_server.exe",
       "config_files": [
         "storage/starbound_server.config"
       ],
@@ -1905,7 +1856,7 @@
       "name": "Stationeers",
       "type": "steamcmd",
       "appId": "600760",
-      "port": 27500,
+      "port": 27016,
       "executable": "rocketstation_DedicatedServer.exe",
       "config_files": [],
       "description": "Stationeers dedicated server",
@@ -1966,8 +1917,8 @@
       "name": "Takedown: Red Sabre",
       "type": "steamcmd",
       "appId": "261020",
-      "port": 27015,
-      "executable": "srcds.exe",
+      "port": 7777,
+      "executable": "Binaries/Win32/TakedownGameServer-Win32-Shipping.exe",
       "config_files": [],
       "description": "Takedown: Red Sabre dedicated server",
       "anonymous_login": false,
@@ -1996,7 +1947,8 @@
       "config_files": [],
       "description": "Team Fortress Classic dedicated server",
       "anonymous_login": true,
-      "category": "other"
+      "category": "other",
+      "args": "-game tfc"
     },
     {
       "name": "Terraria",
@@ -2054,9 +2006,9 @@
     {
       "name": "The Front",
       "type": "steamcmd",
-      "appId": "2334200",
-      "port": null,
-      "executable": null,
+      "appId": "2612550",
+      "port": 5001,
+      "executable": "ProjectWar/Binaries/Win64/TheFrontServer.exe",
       "config_files": [],
       "description": "The Front dedicated server",
       "anonymous_login": true,
@@ -2090,7 +2042,7 @@
       "type": "steamcmd",
       "appId": "3349480",
       "port": 7777,
-      "executable": null,
+      "executable": "MoriaServer.exe",
       "config_files": [],
       "description": "Return to Moria dedicated server",
       "anonymous_login": true,
@@ -2128,7 +2080,7 @@
       "name": "Tower Unite",
       "type": "steamcmd",
       "appId": "439660",
-      "port": 27015,
+      "port": 7777,
       "executable": "TowerServer.exe",
       "config_files": [
         "Tower/Config/serverconfig.cfg"
@@ -2158,7 +2110,7 @@
       "type": "steamcmd",
       "appId": "1110390",
       "port": 27015,
-      "executable": "Unturned_Headless.exe",
+      "executable": "Unturned.exe",
       "config_files": [
         "Commands.dat",
         "ServerConfig.json"
@@ -2186,7 +2138,7 @@
       "type": "steamcmd",
       "appId": "2131400",
       "port": 7777,
-      "executable": null,
+      "executable": "VeinServer.exe",
       "config_files": [],
       "description": "VEIN dedicated server",
       "anonymous_login": true,

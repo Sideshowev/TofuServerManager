@@ -15,6 +15,7 @@ import urllib.parse
 import urllib.request
 import zipfile
 from typing import Dict, Iterable, List, Optional
+from core import safe_write
 
 USER_AGENT = "TofuServerManager/1.0 (self-hosted game server manager)"
 
@@ -178,13 +179,13 @@ def link_dir(target: str, link: str):
     try:
         if os.name == "nt":
             r = subprocess.run(["cmd", "/c", "mklink", "/J", link, target], capture_output=True, text=True,
-                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                               timeout=30, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             if r.returncode == 0:
                 return "link"
         else:
             os.symlink(target, link, target_is_directory=True)
             return "link"
-    except OSError:
+    except (OSError, subprocess.TimeoutExpired):
         pass
     shutil.copytree(target, link)
     return "copy"
@@ -248,7 +249,11 @@ def extract_zip(data: bytes, dest: str, strip_single_root: bool = False, subdir:
         if not rel:
             continue
         out = os.path.realpath(os.path.join(dest, rel))
-        if os.path.commonpath([out, real_dest]) != real_dest:
+        try:
+            inside = os.path.commonpath([out, real_dest]) == real_dest
+        except ValueError:          # another drive ("C:/x" inside the zip): not inside
+            inside = False
+        if not inside:
             continue   # zip-slip
         os.makedirs(os.path.dirname(out), exist_ok=True)
         with z.open(n) as src, open(out, "wb") as dst:
@@ -262,7 +267,7 @@ def extract_zip(data: bytes, dest: str, strip_single_root: bool = False, subdir:
 # --------------------------------------------------------------------------- #
 def get_arg(args: str, name: str) -> Optional[str]:
     """Value of -name=value / -name value / -name "value" in a launch string."""
-    m = re.search(r'(?i)(?:^|\s)[-+]%s(?:=|\s+)("([^"]*)"|(\S+))' % re.escape(name.lstrip("-+")), args or "")
+    m = re.search(r'(?i)(?:^|\s)(?:--|[-+])%s(?:=|\s+)("([^"]*)"|(\S+))' % re.escape(name.lstrip("-+")), args or "")
     if not m:
         return None
     return m.group(2) if m.group(2) is not None else m.group(3)
@@ -271,7 +276,9 @@ def get_arg(args: str, name: str) -> Optional[str]:
 def set_arg(args: str, name: str, value: Optional[str], sep: str = "=", prefix: str = "-") -> str:
     """Replace (or add, or remove when value is None/"") a launch option."""
     args = args or ""
-    pat = re.compile(r'(?i)(^|\s)[-+]%s(?:=|\s+)(?:"[^"]*"|\S+)' % re.escape(name.lstrip("-+")))
+    if name.startswith("--"):
+        prefix = "--"                    # Avorion and other "--name value" games
+    pat = re.compile(r'(?i)(^|\s)(?:--|[-+])%s(?:=|\s+)(?:"[^"]*"|\S+)' % re.escape(name.lstrip("-+")))
     args = pat.sub(r"\1", args).strip()
     args = re.sub(r"\s{2,}", " ", args)
     if value:
@@ -292,20 +299,18 @@ def add_flag(args: str, flag: str) -> str:
 # INI editing that keeps everything else in the file as it was
 # --------------------------------------------------------------------------- #
 def _read_lines(path: str) -> List[str]:
-    if not os.path.isfile(path):
-        return []
-    with open(path, encoding="utf-8-sig", errors="replace") as f:
-        return f.read().splitlines()
+    from core import text_codec
+    return text_codec.read(path)[0].splitlines()
 
 
 def _write_lines(path: str, lines: List[str], bak: bool = True):
+    from core import text_codec
+    enc = text_codec.encoding_of(path)          # a UTF-16 GameUserSettings.ini stays UTF-16
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     if bak and os.path.isfile(path):
-        shutil.copy2(path, path + ".bak")
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8", newline="\r\n" if os.name == "nt" else "\n") as f:
-        f.write("\n".join(lines) + "\n")
-    os.replace(tmp, path)
+        safe_write.backup(path)
+    nl = "\r\n" if os.name == "nt" else "\n"
+    safe_write.write_bytes(path, text_codec.encode(nl.join(lines) + nl, enc))
 
 
 def ini_get(path: str, section: Optional[str], key: str) -> List[str]:
@@ -329,6 +334,21 @@ def ini_set(path: str, section: Optional[str], key: str, values, first_in_sectio
     if isinstance(values, str):
         values = [values]
     lines = _read_lines(path)
+    if len(values) == 1 and not first_in_section:
+        # one value for a key that is there once: change it where it stands, so the owner's
+        # file keeps its order (several lines, as in Unreal's += lists, are rewritten below)
+        hits, inside = [], section is None
+        for i, line in enumerate(lines):
+            s = line.strip()
+            if s.startswith("[") and s.endswith("]"):
+                inside = section is not None and s[1:-1].lower() == section.lower()
+                continue
+            if inside and "=" in s and s.split("=", 1)[0].strip().lower() == key.lower():
+                hits.append(i)
+        if len(hits) == 1:
+            lines[hits[0]] = "%s=%s" % (key, values[0])
+            _write_lines(path, lines)
+            return
     out: List[str] = []
     cur = None
     in_target = section is None
@@ -373,8 +393,40 @@ def user_home() -> str:
     return os.environ.get("USERPROFILE") or os.path.expanduser("~")
 
 
+def _known_folder(guid: str) -> Optional[str]:
+    """A Windows known folder (Documents may live in OneDrive or on another drive)."""
+    if os.name != "nt":
+        return None
+    try:
+        import ctypes
+        import uuid
+        from ctypes import wintypes
+
+        class GUID(ctypes.Structure):
+            _fields_ = [("Data1", wintypes.DWORD), ("Data2", wintypes.WORD), ("Data3", wintypes.WORD),
+                        ("Data4", ctypes.c_ubyte * 8)]
+        u = uuid.UUID(guid)
+        g = GUID(u.time_low, u.time_mid, u.time_hi_version, (ctypes.c_ubyte * 8)(*u.bytes[8:]))
+        out = ctypes.c_wchar_p()
+        if ctypes.windll.shell32.SHGetKnownFolderPath(ctypes.byref(g), 0, None, ctypes.byref(out)) != 0:
+            return None
+        path = out.value
+        ctypes.windll.ole32.CoTaskMemFree(out)
+        return path or None
+    except Exception:
+        return None
+
+
 def documents_dir() -> str:
-    return os.path.join(user_home(), "Documents")
+    """The user's Documents folder where Windows really keeps it (moved to OneDrive or another
+    drive on many PCs), so games that save there (Don't Starve Together, Terraria) are found."""
+    home = user_home()
+    profile = _known_folder("5E6C858F-0E22-4760-9AFE-EA3317B67173")      # the real user folder
+    if profile and os.path.normcase(os.path.abspath(profile)) == os.path.normcase(os.path.abspath(home)):
+        docs = _known_folder("FDD39AD0-238F-46AF-ADB4-6C85480369C7")      # Documents
+        if docs:
+            return docs
+    return os.path.join(home, "Documents")
 
 
 def appdata() -> str:

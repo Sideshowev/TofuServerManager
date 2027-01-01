@@ -193,6 +193,61 @@ def firewall_commands(server_name: str, exe: Optional[str], ports: Iterable[int]
     return cmds
 
 
+def _rule_listed(returncode: int, stdout: Optional[str], name: str) -> bool:
+    """netsh only succeeds when a rule with that name exists. Its output comes back in the
+    console's own code page, so an accented name may not read back exactly - then the
+    exit code alone decides, instead of calling the firewall blocked."""
+    if returncode != 0:
+        return False
+    if name.isascii():
+        return name.lower() in (stdout or "").lower()
+    return True
+
+
+def rule_present(name: str) -> Optional[bool]:
+    """Is there a Windows Firewall rule with exactly this name? None if it can't be checked."""
+    if os.name != "nt":
+        return None
+    try:
+        out = subprocess.run(["netsh", "advfirewall", "firewall", "show", "rule", f"name={name}"],
+                             capture_output=True, text=True, timeout=15, creationflags=_NO_WINDOW,
+                             encoding="oem", errors="replace")
+    except Exception:
+        return None
+    return _rule_listed(out.returncode, out.stdout, name)
+
+
+def open_firewall(commands: List[str], rule_name: str, wait: float = 12.0, step: float = 1.0,
+                  run=None, check=None, sleep=time.sleep) -> str:
+    """Add a firewall rule with one admin prompt and then look whether it's really there.
+    The prompt only says the commands were allowed to run, not that netsh worked.
+    Returns "added", "declined" (prompt said no / not Windows), "failed" (no rule after
+    waiting) or "unknown" (couldn't check). Slow: call it off the window's thread."""
+    run = run or run_elevated
+    check = check or rule_present
+    if not run(commands):
+        return "declined"
+    end = time.monotonic() + max(0.0, wait)
+    while True:
+        state = check(rule_name)
+        if state is None:
+            return "unknown"
+        if state:
+            return "added"
+        if time.monotonic() >= end:
+            return "failed"
+        sleep(step)
+
+
+FIREWALL_TEXT = {
+    "added": "Windows Firewall now lets %s through.",
+    "declined": "Windows didn't add the firewall rule for %s (the admin prompt was declined?).",
+    "failed": "The admin prompt ran, but no firewall rule for %s showed up. Another firewall or a "
+              "company policy may be in charge - add the rule there, or try again.",
+    "unknown": "The rule for %s was sent to Windows Firewall (Tofu couldn't check it from here).",
+}
+
+
 def firewall_rule_exists(server_name: str) -> Optional[bool]:
     """True/False on Windows (no admin needed); None if it can't be checked."""
     if os.name != "nt":
@@ -200,12 +255,24 @@ def firewall_rule_exists(server_name: str) -> Optional[bool]:
     for name in (firewall_rule_name(server_name), _old_rule_name(server_name)):     # old rules still count
         try:
             out = subprocess.run(["netsh", "advfirewall", "firewall", "show", "rule", f"name={name}"],
-                                 capture_output=True, text=True, timeout=15, creationflags=_NO_WINDOW)
+                                 capture_output=True, text=True, timeout=15, creationflags=_NO_WINDOW,
+                                 encoding="oem" if os.name == "nt" else None, errors="replace")
         except Exception:
             return None
-        if out.returncode == 0 and name.lower() in (out.stdout or "").lower():
+        if _rule_listed(out.returncode, out.stdout, name):
             return True
     return False
+
+
+def elevated_script(commands: List[str]) -> str:
+    """The .cmd text run_elevated writes. It switches the window to UTF-8 so server names
+    and folders with accents (C:\\Users\\José) reach netsh and schtasks as typed, and
+    doubles every % so a name like "100% Vanilla" isn't read as a variable."""
+    lines = ["@echo off", "chcp 65001 >nul"]
+    for c in commands:
+        lines.append(c.replace("%", "%%") + " >nul 2>&1")
+    lines.append('del "%~f0"')        # the script removes itself
+    return "\r\n".join(lines) + "\r\n"
 
 
 def run_elevated(commands: List[str]) -> bool:
@@ -215,11 +282,8 @@ def run_elevated(commands: List[str]) -> bool:
         return False
     import ctypes
     fd, script = tempfile.mkstemp(prefix="tofusm_fw_", suffix=".cmd")
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write("@echo off\r\n")
-        for c in commands:
-            f.write(c + " >nul 2>&1\r\n")
-        f.write('del "%~f0"\r\n')  # the script removes itself
+    with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:     # no BOM: cmd would trip on it
+        f.write(elevated_script(commands))
     rc = ctypes.windll.shell32.ShellExecuteW(None, "runas", "cmd.exe", f'/c "{script}"', None, 0)
     return rc > 32
 
@@ -271,26 +335,8 @@ class IdleTracker:
 # Dashboard summary
 # --------------------------------------------------------------------------- #
 def _next_run(cfg: dict, last: float, now: float) -> Optional[float]:
-    if not cfg or not cfg.get("enabled"):
-        return None
-    if cfg.get("mode") == "daily":
-        best = None
-        base = time.localtime(now)
-        for hm in cfg.get("times") or []:
-            try:
-                h, m = (int(x) for x in str(hm).split(":", 1))
-            except ValueError:
-                continue
-            t = time.mktime((base.tm_year, base.tm_mon, base.tm_mday, h, m, 0, 0, 0, -1))
-            if t <= now:
-                t += 86400
-            best = t if best is None or t < best else best
-        return best
-    try:
-        hours = float(cfg.get("hours", 24) or 24)
-    except (TypeError, ValueError):
-        hours = 24.0
-    return (last or now) + hours * 3600
+    from core.schedules import next_run
+    return next_run(cfg, last, now)
 
 
 def dashboard_summary(manager, statuses: List[dict], base_dir) -> dict:
@@ -329,10 +375,12 @@ def dashboard_summary(manager, statuses: List[dict], base_dir) -> dict:
     for sid, kinds in (sched or {}).items():
         if sid not in names or not isinstance(kinds, dict):
             continue
-        for kind, cfg in kinds.items():
-            if not isinstance(cfg, dict) or kind == "message":
+        for key, cfg in kinds.items():
+            from core.schedules import kind_of
+            kind = kind_of(key, cfg) if isinstance(cfg, dict) else ""
+            if not kind or kind == "message":
                 continue
-            t = _next_run(cfg, float(runs.get(sid + "|" + kind, 0) or 0), now)
+            t = _next_run(cfg, float(runs.get(sid + "|" + key, 0) or 0), now)
             if t and (best is None or t < best[0]):
                 best = (t, kind, names[sid])
     if best:

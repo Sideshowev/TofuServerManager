@@ -119,6 +119,23 @@ PATTERNS = [
      "The server wasn't told which game folder to use",
      "This is a Source engine game. In Edit Server, add -game followed by the name of the folder that has "
      "gameinfo.txt in it to the launch options (for example -game cstrike), then start it again.", None),
+    ("config_xml",
+     r"(XmlException|error (parsing|loading) (the )?(server )?config ?file|parsing server configfile)",
+     "The game couldn't read its settings file",
+     "A settings file has a mistake in it - in 7 Days to Die usually serverconfig.xml: a stray & or \" in a "
+     "name or password, or a line that was cut off. The line shown names the place. Fix it in the server's "
+     "Settings tab (or put the file back from a backup), then start again.", None),
+    ("mod_outdated",
+     r"(HarmonyException|MissingMethodException|TypeLoadException|MissingFieldException)",
+     "A mod doesn't fit this version of the game",
+     "This usually shows up right after a game update: a mod was made for the version before. The line shown "
+     "often names it. Update that mod, or move it out of the server's Mods folder and start again.", None),
+    ("world_missing",
+     r"(GameWorld \"?[^\"\n]*\"? (was )?not found|world .{0,60}(does not exist|could not be found))",
+     "The world the server is set to load isn't there",
+     "The settings name a world that isn't in the server's folders (after a game update a built-in world can "
+     "be gone or renamed). Pick a world that exists in the server's Settings tab, or restore the world from a "
+     "backup.", None),
     ("mod_error",
      r"(failed (loading|to load) mod|exception (while|when) loading mod|mod .* (failed|threw|crashed)|"
      r"missing dependency|requires mod|incompatible mod|modloader.*error|\[mod\].*error)",

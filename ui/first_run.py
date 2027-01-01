@@ -39,10 +39,13 @@ class FirstRunWindow(ctk.CTkToplevel):
         t = theme
         self.steps = ctk.CTkLabel(self, text="", anchor="w", text_color=t["text_muted"])
         self.steps.pack(fill="x", padx=22, pady=(14, 0))
-        self.body = ctk.CTkFrame(self, fg_color=t["bg_card"], corner_radius=12)
+        # each page scrolls when it is taller than the window, so Back and Next always stay in reach
+        self.body = ctk.CTkScrollableFrame(self, fg_color=t["bg_card"], corner_radius=12)
         self.body.pack(fill="both", expand=True, padx=16, pady=8)
         nav = ctk.CTkFrame(self, fg_color="transparent")
         nav.pack(fill="x", padx=16, pady=(0, 14))
+        from core.window_fit import keep_on_screen
+        keep_on_screen(self.body, nav)
         self.back_btn = ctk.CTkButton(nav, text="Back", width=90, fg_color="transparent", border_width=1,
                                       border_color=t["border"], command=self.back)
         self.back_btn.pack(side="left")
@@ -96,6 +99,10 @@ class FirstRunWindow(ctk.CTkToplevel):
         self.skip_btn.configure(state="normal" if name != "finish" else "disabled")
         self.next_btn.configure(text="Finish" if name == "finish" else ("Let's go" if name == "welcome" else "Next"))
         getattr(self, "page_" + name)()
+        try:
+            self.body._parent_canvas.yview_moveto(0)        # a new page starts at its top
+        except Exception:
+            pass
 
     def page_welcome(self):
         t = self.t
@@ -123,7 +130,9 @@ class FirstRunWindow(ctk.CTkToplevel):
         self.folder_msg = self.p("")
         ds = F.drives()
         if len(ds) > 1:
-            self.p("Free space: " + ",  ".join("%s %.0f GB" % (d["path"], d["free_gb"]) for d in ds[:6]))
+            tag = {"removable": " (removable)", "network": " (network)"}
+            self.p("Free space: " + ",  ".join("%s %.0f GB%s" % (d["path"], d["free_gb"], tag.get(d.get("kind"), ""))
+                                               for d in ds[:6]))
         self._check_folder()
 
     def _check_folder(self):
@@ -161,10 +170,23 @@ class FirstRunWindow(ctk.CTkToplevel):
             if not target:
                 res.configure(text="Leave it blank to skip.", text_color=t["text_muted"])
                 return
-            r = self.mgr.test_mirror(target)
-            res.configure(text=("✓ Tofu can write there (%s GB free)." % r.get("free_gb")) if r.get("ok") else
-                          "✕ Can't write there: %s" % r.get("error"),
-                          text_color=t["status_online"] if r.get("ok") else t["warning"])
+            res.configure(text="Checking %s…" % target, text_color=t["text_muted"])
+
+            def show(r):
+                try:
+                    res.configure(text=("✓ Tofu can write there (%s GB free)." % r.get("free_gb")) if r.get("ok")
+                                  else "✕ Can't write there: %s" % r.get("error"),
+                                  text_color=t["status_online"] if r.get("ok") else t["warning"])
+                except Exception:
+                    pass        # the page was left meanwhile
+
+            def work():         # off the window thread: an offline NAS can take a while to answer
+                r = self.mgr.test_mirror(target)
+                try:
+                    res.after(0, lambda: show(r))
+                except Exception:
+                    pass
+            threading.Thread(target=work, daemon=True, name="mirror-test").start()
         ctk.CTkButton(row2, text="Test", width=70, fg_color=t["border"], command=test).pack(side="left")
         res.pack(side="left", padx=8)
 
@@ -212,6 +234,9 @@ class FirstRunWindow(ctk.CTkToplevel):
         t = self.t
         self.h("All set")
         for line in self.summary:
+            if line == getattr(self, "_boot_line", None) and getattr(self, "_boot_pending", False):
+                self._check_boot(self.p("… Checking that Windows saved Start with Windows", t["text_muted"]))
+                continue
             self.p("✓ " + line, t["text_light"])
         self.p("Next: add your first server - pick a game and Tofu downloads and sets it up.", top=10)
         btns = ctk.CTkFrame(self.body, fg_color="transparent")
@@ -232,7 +257,7 @@ class FirstRunWindow(ctk.CTkToplevel):
         name = self.PAGES[self.page]
         if name == "folder":
             err = F.check_install_dir(self.install_var.get())
-            if err and not err.startswith("Only"):
+            if err and not F.is_warning(err):
                 self._check_folder()
                 return
         if name == "extras":
@@ -258,11 +283,39 @@ class FirstRunWindow(ctk.CTkToplevel):
             except Exception:
                 pass
 
+    def _check_boot(self, lbl):
+        t = self.t
+
+        def show(ok):
+            if ok is False:
+                self._boot_line = None      # set up again next time Finish is reached
+                text, color = ("✗ Start with Windows wasn't set up - Windows didn't save it. Try again in "
+                               "Settings > Nightly restart."), t.get("danger", t["text_light"])
+            else:
+                text, color = "✓ Tofu starts with Windows", t["text_light"]
+            self._boot_pending = False
+            try:
+                if lbl.winfo_exists():
+                    lbl.configure(text=text, text_color=color)
+            except Exception:
+                pass
+
+        def work():
+            from core import boot_task
+            try:
+                ok = boot_task.wait_installed(20.0)
+            except Exception:
+                ok = None
+            from ui import ui_thread
+            ui_thread.call(show, ok)
+        threading.Thread(target=work, daemon=True, name="boot-check").start()
+
     def _boot_task(self) -> str:
         try:
             from core import boot_task
             base = self.mgr.config_path.parent
             ok = boot_task.install(self.app._startup_command(), str(base), folder=str(base / "runtime"))
+            self._boot_pending = bool(ok)       # the prompt was accepted; page_finish checks it really worked
             return "Tofu starts with Windows" if ok else \
                 "Start with Windows wasn't set up (permission declined) - try again in Settings > Nightly restart"
         except Exception as e:

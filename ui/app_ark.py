@@ -60,11 +60,19 @@ class ArkDialogsMixin:
             if not directory:
                 messagebox.showwarning("Directory required", "Select the ARK install directory first.")
                 return
-            if not messagebox.askyesno(
-                "Install ARK",
-                "Download/update the ARK ASA dedicated server (App 2430930) into:\n"
-                + directory + "\n\nThis is ~30 GB and may take a while. Continue?",
-            ):
+            ask = ("Download/update the ARK ASA dedicated server (App 2430930) into:\n"
+                   + directory + "\n\nThis is ~30 GB and may take a while. Continue?")
+            try:
+                import os
+                from core import ark_cluster
+                extra = ark_cluster.not_arks(self.manager, directory)
+                if extra and not os.path.isdir(os.path.join(directory, "ShooterGame")):
+                    ask += ("\n\nThis folder already holds other games or servers (%s). ARK's files would sit "
+                            "in between them. Choose No and pick a folder just for ARK, for example:\n%s"
+                            % (ark_cluster._names(extra, 4), os.path.join(directory, "ARK")))
+            except Exception:
+                pass
+            if not messagebox.askyesno("Install ARK", ask):
                 return
 
             def run():
@@ -172,6 +180,45 @@ class ArkDialogsMixin:
                 custom_maps.remove(cm)
             redraw_custom()
 
+        ctk.CTkButton(
+            form, text="Find a map on CurseForge...", fg_color="transparent", border_width=1,
+            border_color=THEME["border"], command=lambda: find_map(),
+        ).pack(fill="x", padx=10, pady=(8, 0))
+        found_note = ctk.CTkLabel(form, text="", anchor="w", justify="left", wraplength=480,
+                                  text_color=THEME["text_muted"])
+        found_note.pack(fill="x", padx=10)
+
+        def find_map():
+            from ui import ark_mods_ui
+
+            def clear(frame):
+                for w in frame.winfo_children():
+                    w.destroy()
+
+            def note(parent, text, color=None, wrap=590):
+                lbl = ctk.CTkLabel(parent, text=text, anchor="w", justify="left", wraplength=wrap,
+                                   text_color=color or THEME["text_muted"])
+                lbl.pack(fill="x", padx=14, pady=(8, 2))
+                return lbl
+
+            def bg(fn, done, label=None):
+                def work():
+                    try:
+                        res, err = fn(), None
+                    except Exception as e:
+                        res, err = None, str(e)
+                    self.after(0, lambda: done(res, err) if dlg.winfo_exists() else None)
+                threading.Thread(target=work, daemon=True).start()
+
+            def picked(m):
+                custom_name_var.set(m["custom"]["name"])
+                custom_id_var.set(m["custom"]["map_id"])
+                custom_mod_var.set(m["custom"]["mod"])
+                found_note.configure(text=m["note"] + " Then press + Add custom map.",
+                                     text_color=THEME["text_muted"] if m.get("sure") else THEME["warning"])
+            ark_mods_ui.map_finder_dialog(ark_mods_ui.context(
+                ctk=ctk, app=self, win=dlg, t=THEME, mgr=self.manager, bg=bg, clear=clear, note=note), picked)
+
         ctk.CTkLabel(
             form, text="Map name", anchor="w", text_color=THEME["text_muted"],
         ).pack(fill="x", padx=10, pady=(10, 0))
@@ -237,11 +284,38 @@ class ArkDialogsMixin:
                 "mods": mods_var.get().strip(),
                 "serverNames": server_names,
             }
+            from core import ark_setup
             try:
-                created = self.manager.setup_ark_cluster(
-                    directory, cluster_id, selected, settings, custom_maps)
+                p = ark_setup.plan(self.manager, directory, cluster_id, selected, custom_maps, settings)
             except Exception as e:
-                messagebox.showerror("Setup failed", str(e))
+                messagebox.showerror("Setup failed", str(e), parent=dlg)
+                return
+            if not p["ok"]:
+                messagebox.showerror("Can't set up the cluster yet",
+                                     "\n\n".join(p["problems"]) or "Nothing to create.", parent=dlg)
+                return
+            lines = []
+            for r in p["maps"]:
+                if r.get("skip"):
+                    lines.append("%s - skipped: %s" % (r["name"], r["skip"]))
+                else:
+                    lines.append("%s - port %s, RCON %s, world folder %s%s" % (
+                        r["name"], r["game_port"], r["rcon_port"], r["save_dir"],
+                        " (moved to a free port)" if r.get("moved") else ""))
+            text = ("Cluster %s%s\n\n" % (p["cluster"], " (adding maps)" if p["joining"] else "")
+                    + "\n".join(lines))
+            if p["warnings"]:
+                text += "\n\n" + "\n".join(p["warnings"])
+            text += "\n\nForward these UDP ports on your router: %s\n\nCreate these servers?" % (
+                ", ".join(str(x) for x in p["ports_to_forward"]))
+            if not messagebox.askyesno("Check the plan", text, parent=dlg):
+                return
+            try:
+                res = ark_setup.create(self.manager, directory, cluster_id, selected, custom_maps, settings,
+                                       user="desktop", lookup=False)
+                created = res["created"]
+            except Exception as e:
+                messagebox.showerror("Setup failed", str(e), parent=dlg)
                 return
             dlg.destroy()
             self.refresh_servers()
@@ -256,6 +330,8 @@ class ArkDialogsMixin:
 
         btns = ctk.CTkFrame(dlg, fg_color="transparent")
         btns.pack(fill="x", padx=20, pady=(0, 20))
+        from core.window_fit import keep_on_screen
+        keep_on_screen(form, btns)
         ctk.CTkButton(
             btns, text="Create Cluster", fg_color=THEME["success"],
             command=do_setup).pack(side="left", padx=6)
@@ -404,6 +480,8 @@ class ArkDialogsMixin:
 
         btns = ctk.CTkFrame(dlg, fg_color="transparent")
         btns.pack(fill="x", padx=20, pady=(0, 20))
+        from core.window_fit import keep_on_screen
+        keep_on_screen(form, profile_frame, btns)
         ctk.CTkButton(
             btns, text="Apply to cluster", fg_color=THEME["success"], command=apply,
         ).pack(side="left", padx=6)
@@ -501,6 +579,8 @@ class ArkDialogsMixin:
 
         buttons = ctk.CTkFrame(dlg, fg_color="transparent")
         buttons.pack(fill="x", padx=20, pady=(0, 20))
+        from core.window_fit import keep_on_screen
+        keep_on_screen(form, buttons)
         ctk.CTkButton(
             buttons, text="Apply to all maps", fg_color=THEME["success"], command=apply,
         ).pack(side="left", padx=6)

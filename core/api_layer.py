@@ -104,12 +104,16 @@ def redact(value: Any) -> Any:
 READ_ONLY = {
     "agent.ping", "server.list", "server.get", "server.status", "logs.tail", "ports.list",
     "ports.conflicts", "backup.list", "settings.get", "audit.list", "plugins.list",
-    "presets.list", "metrics.history", "health.check_all", "ai.health", "ai.log_insight",
-    "server.check_update", "server.players", "games.list", "schedules.get",
-    "mods.list", "mods.check", "mods.updates", "mods.search", "metrics.series", "metrics.sparklines", "server.connect_info", "server.reach", "server.game_settings", "server.quick_commands",
+    "presets.list", "templates.list", "templates.preview", "templates.export", "metrics.history", "health.check_all", "ai.health", "ai.log_insight",
+    "server.check_update", "server.players", "games.list", "schedules.get", "schedules.overview",
+    "schedules.switchable", "mods.list", "mods.check", "mods.updates", "mods.search", "metrics.series", "metrics.sparklines", "server.connect_info", "server.reach", "server.game_settings", "server.quick_commands", "server.web_access",
     "server.install_status", "server.install_options", "server.install_versions", "health.checkup",
     "config.form_files", "config.form", "mods.details", "ports.plan",
-    "ark.cluster", "ark.rules", "ark.spawns", "ark.loot", "ark.catalog", "agent.update_status", "host.settings",
+    "ark.cluster", "ark.rules", "ark.spawns", "ark.loot", "ark.loot_tool", "ark.stacks", "ark.engrams", "ark.crafting", "ark.levels", "ark.catalog", "ark.setup_plan", "ark.api", "ark.api_zips", "agent.update_status", "host.settings",
+    "ark.things", "ark.things_parse", "ark.things_scan", "ark.homes", "ark.map_search", "ark.map_details",
+    "files.list", "files.read", "files.trash", "files.history",
+    "console.history", "logs.sources", "logs.search", "logs.read",
+    "server.copy_plan", "server.copy_status", "server.steam_branches",
 }
 
 
@@ -139,6 +143,9 @@ class ApiLayer:
             "host.settings": self._handle_host_settings,
             "host.settings_save": self._handle_host_settings_save,
             "host.mirror_test": lambda p: self.mgr.test_mirror(str(p.get("path") or "") or None),
+            "host.mirror_catchup": self._handle_mirror_catchup,
+            "host.cloud_test": self._handle_cloud_test,
+            "host.cloud_catchup": self._handle_cloud_catchup,
             "agent.update_now": self._handle_update_now,
             "app.version": lambda p: {k: v for k, v in __import__("core.updates", fromlist=["cached"]).cached(
                 self.mgr).items() if k in ("current", "latest", "newer", "page", "notes", "enabled", "checked")},
@@ -204,11 +211,18 @@ class ApiLayer:
             "server.stop_all": lambda p: {"results": self.mgr.stop_all(user=p.get("user", "api"))},
             "server.update": self._handle_server_update,
             "server.check_update": lambda p: self.mgr.check_update(self._sid(p)),
+            "server.steam_branches": self._handle_steam_branches,
             "server.broadcast": lambda p: {"sent": self.mgr.broadcast(self._sid(p), self._req(p, "message"))},
             "server.players": lambda p: {"players": self.mgr.poll_players(self._sid(p))},
             "games.list": self._handle_games_list,
             "server.update_settings": self._handle_update_settings,
+            "server.web_access": lambda p: __import__("core.server_access", fromlist=["x"]).read(
+                self.mgr.get_server(self._sid(p))),
+            "server.web_access_save": self._handle_web_access_save,
             "server.add_preset": self._handle_add_preset,
+            "server.copy_plan": lambda p: self._copy("plan", p),
+            "server.copy": lambda p: self._copy("start", p),
+            "server.copy_status": lambda p: self._copy("status", p),
             "server.install": self._handle_install,
             "server.hytale_signin": self._handle_hytale_signin,
             "server.install_status": self._handle_install_status,
@@ -216,9 +230,30 @@ class ApiLayer:
             "server.install_versions": self._handle_install_versions,
             "schedules.get": self._handle_schedules_get,
             "schedules.set": self._handle_schedules_set,
+            "schedules.delete": self._handle_schedules_delete,
+            "schedules.run": self._handle_schedules_run,
+            "schedules.overview": self._handle_schedules_overview,
+            "schedules.switchable": self._handle_schedules_switchable,
+            "schedules.weekend_boost": self._handle_schedules_weekend_boost,
 
-            "console.send": lambda p: self.mgr.send_console_command(
-                self._sid(p), self._req(p, "command"), user=p.get("user", "api")),
+            "files.list": lambda p: self._files("list", p),
+            "files.read": lambda p: self._files("read", p),
+            "files.write": lambda p: self._files("write", p),
+            "files.mkdir": lambda p: self._files("mkdir", p),
+            "files.rename": lambda p: self._files("rename", p),
+            "files.move": lambda p: self._files("move", p),
+            "files.delete": lambda p: self._files("delete", p),
+            "files.unzip": lambda p: self._files("unzip", p),
+            "files.trash": lambda p: self._files("trash", p),
+            "files.restore": lambda p: self._files("restore", p),
+            "files.history": lambda p: self._files("history", p),
+            "files.restore_version": lambda p: self._files("restore_version", p),
+
+            "console.send": self._handle_console_send,
+            "console.history": lambda p: {"history": self._clog().history(self.mgr.config_path.parent, self._sid(p))},
+            "logs.sources": lambda p: self._logs_call("sources", p),
+            "logs.search": lambda p: self._logs_call("search", p),
+            "logs.read": lambda p: self._logs_call("read", p),
             "logs.tail": self._handle_logs_tail,
 
             "config.list": lambda p: {"config_files": self.mgr.list_configs(self._sid(p))},
@@ -236,25 +271,64 @@ class ApiLayer:
             "rcon.setup": self._handle_rcon_setup,
             "ark.cluster": lambda p: self._ark("check", p),
             "ark.fix": lambda p: self._ark("fix", p, str(p.get("action") or "")),
+            "ark.power": lambda p: self._ark("power", p, str(p.get("op") or "")),
             "ark.rules": lambda p: self._ark_rules(p),
             "ark.rules_save": lambda p: self._ark("save_rules", p, dict(p.get("values") or {})),
             "ark.spawns": lambda p: self._ark("read_spawns", p),
+            "ark.stacks": lambda p: self._ark("read_stacks", p),
+            "ark.stacks_save": lambda p: self._ark("save_stacks", p, list(p.get("rows") or [])),
+            "ark.engrams": lambda p: self._ark("read_engrams", p),
+            "ark.engrams_save": lambda p: self._ark("save_engrams", p, self._engram_model(p)),
+            "ark.crafting": lambda p: self._ark("read_crafting", p),
+            "ark.levels": lambda p: self._ark("read_levels", p),
+            "ark.levels_save": lambda p: self._ark("save_levels", p, {k: p.get(k) for k in (
+                "player", "dino", "max_xp_player", "max_xp_dino")}),
+            "ark.crafting_save": lambda p: self._ark("save_crafting", p, list(p.get("rows") or [])),
             "ark.spawns_save": lambda p: self._ark("save_spawns", p, list(p.get("rules") or [])),
             "ark.loot": lambda p: self._ark("read_loot", p),
             "ark.loot_save": lambda p: self._ark("save_loot", p, list(p.get("loot") or [])),
+            "ark.loot_tool": lambda p: __import__("core.ark_cluster", fromlist=["loot_tools"]).loot_tools(
+                str(p.get("op") or ""), dict(p.get("crate") or {}), str(p.get("text") or "")[:200000]),
             "ark.wipe_wild": lambda p: self._ark("wipe_wild", p),
+            "ark.setup_plan": lambda p: self._ark_setup("plan", p),
+            "ark.setup": lambda p: self._ark_setup("create", p),
             "ark.separate_plan": lambda p: self._ark("separate_plan", p, self._ark_target(p)),
             "ark.separate": lambda p: self._ark("start_separate", p, self._ark_target(p)),
             "ark.catalog": lambda p: __import__("core.ark_catalog", fromlist=["as_json"]).as_json(),
+            "ark.map_search": lambda p: self._ark_maps("search", p),
+            "ark.map_details": lambda p: self._ark_maps("details", p),
+            "ark.things": lambda p: self._ark_mod("listing", p),
+            "ark.things_parse": lambda p: self._ark_mod("parse", p),
+            "ark.things_scan": lambda p: self._ark_mod("scan", p),
+            "ark.things_add": lambda p: self._ark_mod("add", p),
+            "ark.things_remove": lambda p: self._ark_mod("remove", p),
+            "ark.homes": lambda p: self._ark_mod("homes", p),
+            "ark.homes_save": lambda p: self._ark_mod("homes_save", p),
+            "ark.drops_add": lambda p: self._ark_mod("drops_add", p),
+            "ark.drops_remove": lambda p: self._ark_mod("drops_remove", p),
+            "ark.api": lambda p: self._ark_api("info", p, log=bool(p.get("log"))),
+            "ark.api_zips": lambda p: {"zips": self._ark_api("zips", p)},
+            "ark.api_use": lambda p: self._ark_api("use", p, bool(p.get("on")), user=p.get("user", "api")),
+            "ark.api_plugin": lambda p: self._ark_api("set_plugin", p, str(p.get("name") or ""), bool(p.get("on")),
+                                                      user=p.get("user", "api")),
+            "ark.api_remove": lambda p: self._ark_api("remove_plugin", p, str(p.get("name") or ""),
+                                                      user=p.get("user", "api")),
+            "ark.api_install": lambda p: self._ark_api("install_uploaded", p, str(p.get("file") or ""),
+                                                       user=p.get("user", "api")),
 
             "backup.create": lambda p: self.mgr.backup_server_world(
                 self._sid(p), p.get("dest_dir") or None, reason=p.get("reason", "manual")),
             "backup.list": lambda p: self._backup_list(p),
             "backup.restore": self._handle_backup_restore,
+            "backup.note": lambda p: self._backup_note("set_note", p, p.get("note") if "note" in p else None,
+                                                       bool(p["keep"]) if "keep" in p else None),
+            "backup.delete": lambda p: self._backup_note("delete", p),
             "fleet.status": self._fleet_status,
             "logs.since": lambda p: console_tail(self.mgr, self._sid(p), int(p.get("offset", -1))),
             "players.access": lambda p: self._access("overview", p),
             "players.access_change": self._handle_access_change,
+            "players.kick": lambda p: self._kick("kick", p),
+            "players.ban_online": lambda p: self._kick("ban", p),
             "players.allow_on": lambda p: self._access("set_allow_on", p, bool(p.get("on")),
                                                        by=p.get("user", "api")),
             "servers.bring_scan": lambda p: self._bring_scan(),
@@ -273,6 +347,17 @@ class ApiLayer:
             "health.checkup": lambda p: __import__("core.checkup", fromlist=["run"]).run(
                 self.mgr, force=bool(p.get("refresh"))),
 
+            "templates.list": lambda p: self._tpl(lambda T: {"templates": T.for_server(self.mgr, self._sid(p))
+                                                     if p.get("server_id") else T.listing(self.mgr)}),
+            "templates.save": lambda p: self._tpl(lambda T: {"template": T.save_from(
+                self.mgr, self._sid(p), str(p.get("name") or ""), note=str(p.get("note") or ""))}),
+            "templates.preview": lambda p: self._tpl(lambda T: T.preview(self.mgr, str(p.get("template_id") or ""),
+                                                                         self._sid(p))),
+            "templates.apply": self._handle_templates_apply,
+            "templates.delete": lambda p: self._tpl(lambda T: {"deleted": T.delete(self.mgr, str(p.get("template_id") or ""))
+                                                    or self._raise_gone()}),
+            "templates.export": lambda p: self._tpl(lambda T: {"text": T.export_text(self.mgr, str(p.get("template_id") or ""))}),
+            "templates.import": lambda p: self._tpl(lambda T: {"template": T.import_text(self.mgr, str(p.get("text") or ""))}),
             "presets.list": self._handle_presets_list,
             "presets.save": self._handle_presets_save,
             "presets.update": self._handle_presets_update,
@@ -350,7 +435,7 @@ class ApiLayer:
 
     def _handle_host_settings(self, params):
         """Game-PC settings the web panel can show/change: nightly restart, self-update, watchdog."""
-        from core import nightly, boot_task
+        from core import nightly, boot_task, backup_mirror
         try:
             boot = boot_task.installed()
         except Exception:
@@ -362,16 +447,48 @@ class ApiLayer:
                 "self_update": self.mgr.get_setting("self_update", "when_idle") or "when_idle",
                 "heartbeat_enabled": self.mgr.get_setting("heartbeat_enabled", False) is True,
                 "backup_mirror_dir": self.mgr.get_setting("backup_mirror_dir", "") or "",
+                "backup_before_update": self.mgr.get_setting("backup_before_update", True) is not False,
                 "mirror_status": self.mgr.mirror_status(),
+                "mirror_text": backup_mirror.text(self.mgr.mirror_status() or {}),
+                "backup_cloud_remote": __import__("core.backup_cloud", fromlist=["remote"]).remote(self.mgr),
+                "backup_cloud_prune": self.mgr.get_setting("backup_cloud_prune", False) is True,
+                "cloud_text": __import__("core.backup_cloud", fromlist=["text"]).text(
+                    __import__("core.backup_cloud", fromlist=["status"]).status(self.mgr)),
                 "boot_mode": boot_task.mode() if boot else None,
                 "mod_updates": self._mod_updates_status(),
                 "status_page": __import__("core.status_page", fromlist=["config"]).config(self.mgr)}
 
     HOST_KEYS = {"nightly_restart_enabled": bool, "nightly_restart_time": str, "nightly_backup": bool,
-                 "smart_boot_days": int, "self_update": str, "heartbeat_enabled": bool, "backup_mirror_dir": str,
+                 "smart_boot_days": int, "self_update": str, "heartbeat_enabled": bool, "backup_mirror_dir": str, "backup_before_update": bool,
+                 "backup_cloud_remote": str, "backup_cloud_prune": bool,
                  "mod_updates": str, "status_page_enabled": bool, "status_page_public": bool,
                  "status_page_port": int, "status_address": str, "status_show_players": bool,
                  "status_discord_invite": str, "status_title": str}
+
+    def _handle_cloud_test(self, params):
+        from core import backup_cloud
+        return backup_cloud.test(self.mgr, str(params.get("remote") or backup_cloud.remote(self.mgr)))
+
+    def _handle_cloud_catchup(self, params):
+        """Upload the backups the cloud is missing, now."""
+        from core import backup_cloud
+        if not backup_cloud.remote(self.mgr):
+            raise ApiError("bad_request", "No cloud copy is set")
+        r = backup_cloud.catch_up(self.mgr, log=lambda *a: None)
+        self.mgr._audit("backup_cloud", "host", user=params.get("user", "api"), copied=r.get("copied", 0),
+                        left=r.get("left", 0), removed=r.get("removed", 0))
+        r["text"] = backup_cloud.text(backup_cloud.status(self.mgr))
+        return r
+
+    def _handle_mirror_catchup(self, params):
+        """Copy the backups the second backup folder is missing, now."""
+        from core import backup_mirror
+        if not backup_mirror.target(self.mgr):
+            raise ValueError("No second backup folder is set")
+        r = backup_mirror.catch_up(self.mgr, log=lambda *a: None)
+        self.mgr._audit("backup_copies", "host", user=params.get("user", "api"), copied=r.get("copied", 0), left=r.get("left", 0))
+        r["text"] = backup_mirror.text(self.mgr.mirror_status() or {})
+        return r
 
     def _handle_host_settings_save(self, params):
         from core import nightly
@@ -406,6 +523,11 @@ class ApiLayer:
                 raise ApiError("bad_value", "self_update is when_idle or manual")
             if k == "mod_updates" and v not in ("off", "notify", "auto"):
                 raise ApiError("bad_value", "mod_updates is off, notify or auto")
+            if k == "backup_cloud_remote":
+                from core.backup_cloud import clean_remote
+                if clean_remote(v) is None:
+                    raise ApiError("bad_value", "Write the cloud copy like gdrive:Tofu backups")
+                v = clean_remote(v)
             if k == "status_address":
                 from core.status_page import clean_address
                 if v and not clean_address(v):
@@ -508,20 +630,144 @@ class ApiLayer:
             raise ApiError("bad_value", "Bad folder")
         return t
 
+    def _ark_setup(self, op, params):
+        """Cluster setup from the web panel / bot. op "plan" with no maps also lists
+        the maps and clusters there are, to fill the dialog."""
+        from core import ark_setup
+        maps = [str(m) for m in (params.get("maps") or []) if isinstance(m, str)][:40]
+        custom = [c for c in (params.get("custom_maps") or []) if isinstance(c, dict)][:20]
+        st = params.get("settings") if isinstance(params.get("settings"), dict) else {}
+        settings = {k: str(st.get(k) or "")[:500] for k in ("serverName", "serverPassword", "adminPassword", "mods")}
+        directory = self._ark_target({"target": params.get("directory")}) or ""
+        cid = str(params.get("cluster_id") or "")[:60]
+        try:
+            if op == "plan":
+                out = {"available": ark_setup.available_maps(), "clusters": ark_setup.clusters(self.mgr)}
+                if maps or custom:
+                    out["plan"] = ark_setup.plan(self.mgr, directory, cid, maps, custom, settings)
+                return out
+            return ark_setup.create(self.mgr, directory, cid, maps, custom, settings, user=params.get("user", "api"))
+        except (ValueError, RuntimeError, FileNotFoundError) as e:
+            raise ApiError("bad_value", str(e))
+
     def _ark(self, fn, params, *args):
         from core import ark_cluster
         sid = self._sid(params)
         call = getattr(ark_cluster, fn)
         kw = {}
-        if fn in ("save_rules", "save_spawns", "save_loot", "wipe_wild", "read_spawns", "read_loot", "rules_info"):
+        if fn in ("save_rules", "save_spawns", "save_loot", "wipe_wild", "read_spawns", "read_loot", "rules_info",
+                  "read_stacks", "save_stacks", "read_engrams", "save_engrams", "read_crafting",
+                  "save_crafting", "read_levels", "save_levels"):
             where = params.get("where") or "all"
             if where not in ("all", "this"):
                 raise ApiError("bad_value", "Bad scope")
             kw["where"] = where
-        if fn in ("fix", "save_rules", "save_spawns", "save_loot", "wipe_wild", "start_separate"):
+        if fn in ("fix", "power", "save_rules", "save_spawns", "save_loot", "wipe_wild", "start_separate", "save_stacks",
+                  "save_engrams", "save_crafting", "save_levels"):
             kw["user"] = params.get("user", "api")
+        if fn == "save_spawns" and isinstance(params.get("touched"), list):
+            kw["touched"] = [str(c) for c in params["touched"][:2000]]
         try:
             return call(self.mgr, sid, *args, **kw)
+        except (ValueError, RuntimeError, FileNotFoundError) as e:
+            raise ApiError("bad_value", str(e))
+
+    def _ark_maps(self, op, params):
+        """Community maps from CurseForge for the cluster setup screen (core/ark_map_finder.py)."""
+        from core import ark_map_finder
+        try:
+            if op == "search":
+                sort = str(params.get("sort") or "popular")
+                return ark_map_finder.search(self.mgr, str(params.get("text") or "")[:80], params.get("page") or 0,
+                                             sort if sort in ark_map_finder.SORTS else "popular")
+            return ark_map_finder.details(self.mgr, str(params.get("mod_id") or "")[:20])
+        except ValueError as e:
+            raise ApiError("bad_value", str(e))
+
+    def _ark_mod(self, op, params):
+        """Mod creatures and items (core/ark_modlib.py), where creatures live (core/ark_homes.py)
+        and items into many drops at once (core/ark_drops.py)."""
+        from core import ark_drops, ark_homes, ark_modlib
+        sid = self._sid(params)
+        user = params.get("user", "api")
+        where = params.get("where") or "all"
+        if where not in ("all", "this"):
+            raise ApiError("bad_value", "Bad scope")
+
+        def rows(key, limit):
+            v = params.get(key)
+            if not isinstance(v, list):
+                raise ApiError("bad_value", "Bad list")
+            return v[:limit]
+        try:
+            if op == "listing":
+                return ark_modlib.listing(self.mgr, sid)
+            if op == "parse":
+                kind = params.get("kind")
+                ark_modlib.owner(self.mgr, sid)
+                return ark_modlib.parse(str(params.get("text") or "")[:400000],
+                                        kind if kind in ark_modlib.KINDS else None)
+            if op == "scan":
+                return ark_modlib.scan(self.mgr, sid)
+            if op == "add":
+                return ark_modlib.add(self.mgr, sid, rows("things", ark_modlib.MAX_THINGS), user=user)
+            if op == "remove":
+                return ark_modlib.remove(self.mgr, sid, [str(c) for c in rows("classes", ark_modlib.MAX_THINGS)],
+                                         user=user)
+            if op == "homes":
+                return ark_homes.read(self.mgr, sid)
+            if op == "homes_save":
+                homes = params.get("homes")
+                if not isinstance(homes, dict):
+                    raise ApiError("bad_value", "Bad creature list")
+                return ark_homes.save(self.mgr, sid, homes, user=user)
+            if op == "drops_add":
+                opts = params.get("options") if isinstance(params.get("options"), dict) else {}
+                return ark_drops.add_items(self.mgr, sid, rows("crates", 200), rows("items", 200), opts,
+                                           user=user, where=where)
+            if op == "drops_remove":
+                crates = params.get("crates")
+                return ark_drops.remove_set(self.mgr, sid, crates if isinstance(crates, list) and crates else None,
+                                            str(params.get("set_name") or ark_drops.SET_NAME)[:60],
+                                            user=user, where=where)
+        except (ValueError, RuntimeError, FileNotFoundError) as e:
+            raise ApiError("bad_value", str(e))
+        raise ApiError("bad_value", "Unknown action")
+
+    @staticmethod
+    def _engram_model(params) -> dict:
+        model = {}
+        if "rows" in params:
+            if not isinstance(params["rows"], list):
+                raise ApiError("bad_value", "Bad engram list")
+            model["rows"] = params["rows"]
+        for k in ("only_listed", "unlock_all"):
+            if k in params:
+                model[k] = params[k] is True
+        if "points_per_level" in params:
+            if not isinstance(params["points_per_level"], list):
+                raise ApiError("bad_value", "Bad points list")
+            model["points_per_level"] = params["points_per_level"]
+        return model
+
+    def _copy(self, op, params):
+        """Copy a server. Web users always get the default folder next to the
+        original; the desktop app and bot may name one."""
+        from core import server_copy
+        sid = self._sid(params)
+        user = str(params.get("user", "api"))
+        name = params.get("name")
+        if name is not None and (not isinstance(name, str) or len(name) > 80 or any(c in name for c in "\r\n")):
+            raise ApiError("bad_value", "Bad name")
+        target = None if user.startswith("web:") else self._ark_target(params)
+        world = params.get("world", True) is not False
+        schedules = params.get("schedules", True) is not False
+        if op == "status":
+            return server_copy.job(sid)
+        try:
+            if op == "plan":
+                return server_copy.plan(self.mgr, sid, name, target, world)
+            return server_copy.start(self.mgr, sid, name, target, world, schedules, user=user)
         except (ValueError, RuntimeError, FileNotFoundError) as e:
             raise ApiError("bad_value", str(e))
 
@@ -589,12 +835,20 @@ class ApiLayer:
         entry["id"] = "srv_" + str(int(time.time() * 1000))
         servers.append(entry)
         self.mgr.save_servers(servers)
-        return {"server": entry}
+        try:      # what would stop it starting, said now rather than at its first start
+            from core.setup_check import check
+            warnings = check(self.mgr, entry)
+        except Exception:
+            warnings = []
+        return {"server": entry, "warnings": warnings}
 
     def _handle_server_remove(self, params):
         sid = self._sid(params)
         if self.mgr.is_running(sid):
             raise ApiError("server_running", "Stop the server before removing it")
+        why = self.mgr.removal_blocker(sid)
+        if why:
+            raise ApiError("server_busy", why)
         self.mgr.save_servers([s for s in self.mgr.load_servers() if s.get("id") != sid])
         return {"removed": sid}
 
@@ -665,6 +919,37 @@ class ApiLayer:
         except PA.AccessError as e:
             raise ApiError("bad_request", str(e))
 
+    def _tpl(self, fn):
+        from core import settings_templates as T
+        try:
+            return fn(T)
+        except T.TemplateError as e:
+            raise ApiError("bad_request", str(e))
+
+    @staticmethod
+    def _raise_gone():
+        from core.settings_templates import TemplateError
+        raise TemplateError("That template is gone.")
+
+    def _handle_templates_apply(self, params):
+        sids = params.get("server_ids") or ([params["server_id"]] if params.get("server_id") else [])
+        if not isinstance(sids, list) or not sids:
+            raise ApiError("bad_request", "Pick at least one server.")
+        for sid in sids:
+            self._sid({"server_id": sid})          # each must exist
+        res = self._tpl(lambda T: T.apply(self.mgr, str(params.get("template_id") or ""), [str(x) for x in sids],
+                                          user=params.get("user", "api")))
+        return {"results": res, "text": "; ".join(r.get("text") or r.get("error") for r in res.values())}
+
+    def _kick(self, fn, params):
+        from core import player_kick
+        try:
+            return getattr(player_kick, fn)(self.mgr, self._sid(params), name=str(params.get("name") or ""),
+                                            pid=str(params.get("id") or ""), reason=str(params.get("reason") or ""),
+                                            by=params.get("user", "api"))
+        except player_kick.KickError as e:
+            raise ApiError("bad_request", str(e))
+
     def _handle_access_change(self, params):
         from core import player_access as PA
         sid = self._sid(params)
@@ -716,11 +1001,54 @@ class ApiLayer:
         "name": str, "launchArgs": str, "stopCommand": str, "broadcastCommand": str,
         "port": int, "queryPort": int, "stopTimeout": int, "idleStopMinutes": int, "maxRestarts": int,
         "manualStart": bool, "autoRestart": bool, "updateBeforeStart": bool, "discordVisible": bool,
-        "cpuAffinity": str, "priority": str, "folder": str, "ramAlertMB": int, "memLimitMB": int, "workshopAppId": str, "autoUpdateWhenEmpty": bool,
-        "javaMemoryMB": int,
+        "cpuAffinity": str, "priority": str, "folder": str, "ramAlertMB": int, "memLimitMB": int, "freezeRestartMinutes": int, "workshopAppId": str, "autoUpdateWhenEmpty": bool,
+        "javaMemoryMB": int, "steamBranch": str,
     }
+    # steamBranchPassword stays desktop-only, like the Steam login.
     # javaPath / javaArgs stay desktop-only: JVM flags can run programs.
     INT_LIMITS = {"ramAlertMB": 4_000_000, "memLimitMB": 4_000_000, "javaMemoryMB": 262_144}
+
+    def _ark_api(self, fn, params, *args, **kw):
+        from core import ark_api
+        sid = self._sid(params)
+        try:
+            return getattr(ark_api, fn)(self.mgr, sid, *args, **kw)
+        except (ValueError, RuntimeError, OSError) as e:
+            raise ApiError("bad_value", str(e))
+
+    def _backup_note(self, fn, params, *args):
+        from core import backup_notes
+        sid = self._sid(params)
+        try:
+            return getattr(backup_notes, fn)(self.mgr, sid, params.get("name"), *args,
+                                             user=params.get("user", "api"))
+        except ValueError as e:
+            raise ApiError("bad_value", str(e))
+
+    def _handle_steam_branches(self, params):
+        """The game's Steam versions (branches), for the Game version box."""
+        from core import steam_branch
+        sid = self._sid(params)
+        srv = self.mgr.get_server(sid) or {}
+        app_id = str(srv.get("appId") or "")
+        if not app_id.isdigit():
+            raise ApiError("bad_value", "This server has no Steam App ID")
+        found = self.mgr.steam_branches(app_id)
+        if found is None:
+            raise ApiError("unavailable", "Steam didn't answer. Try again in a minute.")
+        return {"current": srv.get("steamBranch") or "",
+                "branches": [{"name": b["name"], "label": steam_branch.label(b), "locked": b["locked"]}
+                             for b in found]}
+
+    def _handle_web_access_save(self, params):
+        from core import server_access
+        sid = self._sid(params)
+        if sid.startswith("@"):
+            raise ApiError("bad_value", "Set this on the PC that runs the server")
+        try:
+            return server_access.save(self.mgr, sid, params.get("operators") or [], user=params.get("user", "api"))
+        except ValueError as e:
+            raise ApiError("bad_value", str(e))
 
     def _handle_update_settings(self, params):
         sid = self._sid(params)
@@ -728,10 +1056,19 @@ class ApiLayer:
         servers = self.mgr.load_servers()
         srv = next(s for s in servers if s.get("id") == sid)
         applied = {}
+        new_port = None
         for k, v in changes.items():
             typ = self.EDITABLE.get(k)
             if typ is None:
                 raise ApiError("not_editable", f"'{k}' can't be changed remotely")
+            if k == "steamBranch":
+                from core import steam_branch
+                try:
+                    v = steam_branch.clean(v)
+                except ValueError as e:
+                    raise ApiError("bad_value", str(e))
+                if not v:
+                    srv.pop("steamBranchPassword", None)   # back on the default build
             if v in (None, "") and typ is not bool:
                 srv.pop(k, None)
                 applied[k] = None
@@ -744,6 +1081,16 @@ class ApiLayer:
                 v = v.strip()
                 if not v or any(s.get("name") == v and s.get("id") != sid for s in servers):
                     raise ApiError("bad_value", "That name is empty or already used")
+            if k in ("launchArgs", "stopCommand", "broadcastCommand", "name") and \
+                    any(ord(c) < 32 for c in v):
+                raise ApiError("bad_value", f"{k} can't contain line breaks or hidden characters")
+            if k == "launchArgs":
+                import server_manager as _sm
+                exe = str(srv.get("executable") or "")
+                bad = _sm.unsafe_for_cmd(v) if exe.lower().endswith((".bat", ".cmd")) else None
+                if bad:
+                    raise ApiError("bad_value", "Launch options for a server started by a .bat file can't "
+                                                "contain %s - Windows would run it as a command." % bad)
             if k == "cpuAffinity":
                 from core.hosting import parse_core_list, format_core_list
                 v = format_core_list(parse_core_list(v))
@@ -755,13 +1102,28 @@ class ApiLayer:
                     raise ApiError("bad_value", "Unknown priority")
             if typ is int and not (0 <= v <= self.INT_LIMITS.get(k, 65535)):
                 raise ApiError("bad_value", f"{k} out of range")
+            if k == "freezeRestartMinutes" and v and not 2 <= v <= 120:
+                raise ApiError("bad_value", "Use 2 to 120 minutes for a frozen server (or blank for off)")
             if k == "memLimitMB" and 0 < v < 512:
                 raise ApiError("bad_value", "The RAM limit must be at least 512 MB (or blank for off)")
+            if k == "port" and v and v != srv.get("port"):
+                new_port = v       # written where the game reads it, below
             srv[k] = v
             applied[k] = v
         self.mgr.save_servers(servers)
         self.mgr._audit("settings_change", sid, user=params.get("user", "api"), fields=sorted(applied))
-        return {"applied": applied}
+        out = {"applied": applied}
+        if new_port:
+            from core import port_plan
+            try:
+                r = port_plan.set_game_port(self.mgr, sid, new_port, user=params.get("user", "api"))
+            except (ValueError, RuntimeError) as e:
+                raise ApiError("bad_value", str(e))
+            if r:
+                out["ports"] = r.get("ports")
+                if r.get("note"):
+                    out["note"] = r["note"]
+        return out
 
     def _handle_add_preset(self, params):
         """Add a server from a game preset. Its folder is always <default install
@@ -773,10 +1135,15 @@ class ApiLayer:
         p = GAME_PRESETS.get(game)
         if not p or game == "Custom / Other":
             raise ApiError("bad_game", "Pick a game from the list")
+        from core import new_server
         name = (params.get("name") or game).strip()
         servers = self.mgr.load_servers()
-        if any(s.get("name") == name for s in servers):
+        if new_server.name_taken(servers, name):
             raise ApiError("duplicate", f"A server named '{name}' already exists")
+        try:
+            port = new_server.check_port(params.get("port"))
+        except ValueError as e:
+            raise ApiError("bad_value", str(e))
         first = params.get("settings") if isinstance(params.get("settings"), dict) else None
         if first:      # name / password / max players for the game itself: check before anything is made
             from core import first_settings
@@ -786,15 +1153,14 @@ class ApiLayer:
                 raise ApiError("bad_value", str(e))
         root = self.mgr.get_setting("default_install_dir", "") or str(
             Path(Path(self.mgr.config_path).anchor or "C:/") / "GameServers")
-        safe = "".join(c if c.isalnum() or c in " -_." else "_" for c in name).strip() or "server"
-        directory = os.path.join(root, safe)
+        directory = new_server.server_dir(root, name, servers)
         os.makedirs(directory, exist_ok=True)
         exe = p.get("executable")
-        entry = {"id": "srv_" + str(int(time.time() * 1000)), "name": name,
+        entry = {"id": new_server.new_id(servers), "name": name,
                  "type": p.get("type", "custom"), "directory": directory,
                  "executable": os.path.join(directory, exe) if exe else None, "launchArgs": p.get("args") or "",
                  "appId": p.get("appId"), "requiresAccount": bool(p.get("appId")) and not p.get("anonymous_login", True),
-                 "port": int(params["port"]) if params.get("port") else p.get("port"),
+                 "port": port or p.get("port"),
                  "autoRestart": True, "manualStart": not bool(params.get("auto_start")),
                  "updateBeforeStart": False, "folder": ""}
         from core import game_defaults
@@ -803,14 +1169,20 @@ class ApiLayer:
         self.mgr.save_servers(servers)
         self.mgr._audit("server_add", entry["id"], user=params.get("user", "api"), game=game)
         from core import port_plan
-        port_plan.setup_new(self.mgr, entry["id"], pinned_game=int(params["port"]) if params.get("port") else None)
+        port_plan.setup_new(self.mgr, entry["id"], pinned_game=port)
         if first:
             try:
                 from core import first_settings
                 first_settings.remember(self.mgr, entry["id"], first, user=params.get("user", "api"))
             except Exception as e:
                 print(f"[WARN] first settings for {name}: {e}")
-        return {"server": redact(self.mgr.get_server(entry["id"]) or entry)}
+        saved = self.mgr.get_server(entry["id"]) or entry
+        try:
+            from core.setup_check import check
+            warnings = check(self.mgr, saved, fresh=True)
+        except Exception:
+            warnings = []
+        return {"server": redact(saved), "warnings": warnings}
 
     def _handle_install(self, params):
         """Install / update the game files: SteamCMD, or the Vintage Story / Minecraft
@@ -899,58 +1271,192 @@ class ApiLayer:
         return self.mgr.config_path.parent / "agent_state.json"
 
     def _handle_schedules_get(self, params):
-        import json
+        from core import schedules
         sid = self._sid(params)
-        try:
-            state = json.loads(self._state_path().read_text(encoding="utf-8"))
-        except Exception:
-            state = {}
-        return {"schedules": (state.get("schedules") or {}).get(sid, {})}
+        base = self._state_path().parent
+        raw = (schedules.load_state(base).get("schedules") or {}).get(sid, {})
+        items = schedules.tasks(base, sid)
+        for t in items:
+            t["what"] = schedules.what(t)
+        return {"schedules": raw, "tasks": items, "kinds": schedules.KINDS, "days": schedules.DAYS,
+                "events": schedules.EVENTS, "bad_pairs": [list(p) for p in schedules.BAD_PAIRS],
+                "watchdog": bool(getattr(self.mgr, "agent_available", lambda: True)())}
 
     def _handle_schedules_set(self, params):
-        import json
-        from core.paths import atomic_write_json
+        """Save a task. task_id names the one to change; without it, kind's first task is
+        changed (as older panels did), or a new task is added when new is true. also:
+        [server ids] gets the same task too (e.g. every map of a cluster)."""
+        from core import schedules
         sid = self._sid(params)
-        kind = self._req(params, "kind")
-        if kind not in ("backup", "restart", "update", "message"):
-            raise ApiError("bad_value", "kind must be backup, restart, update or message")
-        cfg = params.get("config") or {}
-        clean = {"enabled": bool(cfg.get("enabled")),
-                 "mode": "daily" if cfg.get("mode") == "daily" else "interval"}
-        try:
-            clean["hours"] = max(0.25, float(cfg.get("hours", 24) or 24))
-        except (TypeError, ValueError):
-            raise ApiError("bad_value", "hours must be a number")
-        times = []
-        for t in cfg.get("times") or []:
+        base = self._state_path().parent
+        cfg = dict(params.get("config") or {})
+        kind = str(params.get("kind") or cfg.get("kind") or "")
+        task_id = params.get("task_id") or (None if params.get("new") else kind)
+        cfg["kind"] = kind
+        if kind == "settings":
+            from core import settings_switch
             try:
-                h, m = (int(x) for x in str(t).split(":"))
-                assert 0 <= h < 24 and 0 <= m < 60
-                times.append("%02d:%02d" % (h, m))
-            except Exception:
-                raise ApiError("bad_value", f"Bad time '{t}' (use HH:MM)")
-        clean["times"] = times
-        if kind in ("restart", "update"):
-            try:
-                clean["warn_minutes"] = [int(x) for x in cfg.get("warn_minutes") or []]
-            except (TypeError, ValueError):
-                raise ApiError("bad_value", "warn_minutes must be numbers")
-            clean["skip_if_players"] = bool(cfg.get("skip_if_players"))
-        if kind == "message":
-            text = str(cfg.get("text") or "").strip()
-            if clean["enabled"] and not text:
-                raise ApiError("bad_value", "Write the message to announce")
-            if len(text) > 200 or any(c in text for c in "\r\n"):
-                raise ApiError("bad_value", "Keep the message to one line (200 characters)")
-            clean["text"] = text
+                vals = cfg.get("values")
+                if isinstance(vals, str):
+                    vals = settings_switch.parse_lines(vals)
+                cfg["values"] = settings_switch.check(self.mgr, sid, vals or {})
+            except ValueError as e:
+                raise ApiError("bad_value", str(e))
         try:
-            state = json.loads(self._state_path().read_text(encoding="utf-8"))
+            t = schedules.save(base, sid, cfg, task_id=task_id)
+            also = schedules.copy_to(base, sid, t["id"], [x for x in params.get("also") or [] if self.mgr.get_server(x)])
+        except schedules.ScheduleError as e:
+            raise ApiError("bad_value", str(e))
+        self.mgr._audit("schedule_change", sid, user=params.get("user", "api"), kind=kind, task=t["id"],
+                        also=len(also))
+        clean = {k: v for k, v in t.items() if k not in ("id",)}
+        return {"schedule": clean, "task": t, "also": also}
+
+    def _handle_schedules_switchable(self, params):
+        """The settings a timed switch can change on this server, with today's values."""
+        from core import settings_switch
+        try:
+            return {"fields": settings_switch.fields(self.mgr, self._sid(params))}
+        except ValueError as e:
+            raise ApiError("bad_value", str(e))
+
+    def _handle_schedules_weekend_boost(self, params):
+        """Add the two tasks of a weekend boost (rates x factor Friday evening, today's back Monday)."""
+        from core import schedules, settings_switch
+        sid = self._sid(params)
+        base = self._state_path().parent
+        try:
+            pair = settings_switch.weekend_boost(self.mgr, sid, factor=params.get("factor", 2))
+            made = [schedules.save(base, sid, cfg) for cfg in pair]
+        except (ValueError, schedules.ScheduleError) as e:
+            raise ApiError("bad_value", str(e))
+        self.mgr._audit("schedule_change", sid, user=params.get("user", "api"), kind="settings",
+                        task=",".join(t["id"] for t in made))
+        return {"tasks": made}
+
+    def _handle_schedules_delete(self, params):
+        from core import schedules
+        sid = self._sid(params)
+        tid = str(self._req(params, "task_id"))
+        if not schedules.delete(self._state_path().parent, sid, tid):
+            raise ApiError("not_found", "That task is already gone.")
+        self.mgr._audit("schedule_delete", sid, user=params.get("user", "api"), task=tid)
+        return {"deleted": tid}
+
+    def _handle_schedules_run(self, params):
+        """Run a task now, in the background (a restart with warnings can take minutes)."""
+        import threading
+        from core import schedules, schedule_runner
+        sid = self._sid(params)
+        tid = str(self._req(params, "task_id"))
+        t = next((x for x in schedules.tasks(self._state_path().parent, sid) if x["id"] == tid), None)
+        if t is None:
+            raise ApiError("not_found", "That task is gone - it may have been deleted elsewhere.")
+        user = params.get("user", "api")
+        client = self.mgr.agent_client() if getattr(self.mgr, "role", "") != "agent" else None
+        if client is not None:
+            # the Watchdog runs it: it keeps going when this window closes, and it shares the
+            # Watchdog's one-task-per-server lock with the scheduled runs
+            resp = client.call("schedules.run", {"server_id": sid, "task_id": tid, "user": user}, timeout=20)
+            if resp.get("success"):
+                return resp.get("data") or {"started": tid, "what": schedules.what(t)}
+            if resp.get("error_code") not in ("unknown_action", "action_not_found") and \
+                    not str(resp.get("error") or "").startswith("Could not reach the Watchdog"):
+                raise ApiError(resp.get("error_code") or "busy", resp.get("error") or "The Watchdog couldn't run it.")
+        if schedule_runner.server_lock(sid).locked():
+            raise ApiError("busy", "Another task for this server is running - try again when it's done.")
+        cfg = dict(t, skip_if_players=False)          # "now" means now
+        threading.Thread(target=schedule_runner.run_task, daemon=True, name="run-task-" + sid,
+                         kwargs={"mgr": self.mgr, "api": self, "sid": sid, "cfg": cfg, "user": str(user),
+                                 "alerts": getattr(self, "alerts", None), "lock_timeout": 5}).start()
+        self.mgr._audit("schedule_run", sid, user=user, kind=t["kind"], task=tid)
+        return {"started": tid, "what": schedules.what(t)}
+
+    def _handle_schedules_overview(self, params):
+        """Every server's tasks in one list, soonest first - for the "what runs when" view."""
+        from core import schedules
+        base = self._state_path().parent
+        runs = schedules.load_runs(base)
+        out = []
+        for s in self.mgr.load_servers():
+            for t in schedules.tasks(base, s["id"], runs=runs):
+                out.append({"server_id": s["id"], "server": s.get("name") or s["id"], "id": t["id"],
+                            "kind": t["kind"], "enabled": t.get("enabled"), "when": t["text_when"],
+                            "what": schedules.what(t), "next": t["next"], "last": t["last"]})
+        out.sort(key=lambda x: (x["next"] is None, x["next"] or 0))
+        return {"tasks": out}
+
+    @staticmethod
+    def _clog():
+        from core import console_logs
+        return console_logs
+
+    def _handle_console_send(self, params):
+        sid, cmd = self._sid(params), self._req(params, "command")
+        res = self.mgr.send_console_command(sid, cmd, user=params.get("user", "api"))
+        try:
+            self._clog().remember(self.mgr.config_path.parent, sid, cmd, params.get("user", "api"))
         except Exception:
-            state = {}
-        state.setdefault("schedules", {}).setdefault(sid, {})[kind] = clean
-        atomic_write_json(self._state_path(), state)
-        self.mgr._audit("schedule_change", sid, user=params.get("user", "api"), kind=kind)
-        return {"schedule": clean}
+            pass
+        return res
+
+    def _logs_call(self, what, params):
+        cl = self._clog()
+        sid = self._sid(params)
+        try:
+            if what == "sources":
+                return {"sources": [cl.public(s) for s in cl.sources(self.mgr, sid)], "runs": cl.runs(self.mgr, sid)}
+            if what == "search":
+                return cl.search(self.mgr, sid, params.get("text"), regex=bool(params.get("regex")),
+                                 case=bool(params.get("case")), source=params.get("source") or "all",
+                                 limit=params.get("limit") or 200)
+            return cl.read(self.mgr, sid, str(self._req(params, "source")), params.get("start") or 1,
+                           params.get("count") or 400)
+        except cl.LogError as e:
+            raise ApiError("bad_value", str(e))
+        except (TypeError, ValueError):
+            raise ApiError("bad_value", "Bad number")
+
+    def _files(self, what, params):
+        """Server file browser (core.server_files keeps every path inside the server's folder)."""
+        from core import server_files as sf
+        sid = self._sid(params)
+        user = params.get("user", "api")
+        path = params.get("path") or ""
+        try:
+            if what == "list":
+                return sf.list_dir(self.mgr, sid, path)
+            if what == "read":
+                return sf.read_text(self.mgr, sid, path)
+            if what == "write":
+                if not isinstance(params.get("text"), str):
+                    raise ApiError("missing_param", "text is required")
+                return sf.write_text(self.mgr, sid, path, params["text"], version=params.get("version"),
+                                     create=bool(params.get("create")), user=user)
+            if what == "mkdir":
+                return sf.make_folder(self.mgr, sid, path, str(self._req(params, "name")), user=user)
+            if what == "rename":
+                return sf.rename(self.mgr, sid, path, str(self._req(params, "name")), user=user)
+            if what == "move":
+                return sf.move(self.mgr, sid, [str(x) for x in (params.get("paths") or [])][:500],
+                               str(params.get("to") or ""), user=user)
+            if what == "delete":
+                return sf.delete(self.mgr, sid, [str(x) for x in (params.get("paths") or [])][:500], user=user)
+            if what == "unzip":
+                return sf.unzip(self.mgr, sid, path, overwrite=bool(params.get("overwrite")), user=user)
+            if what == "trash":
+                return sf.trash_list(self.mgr, sid)
+            if what == "restore":
+                return sf.trash_restore(self.mgr, sid, str(self._req(params, "id")), user=user)
+            if what == "history":
+                return sf.history(self.mgr, sid, path)
+            if what == "restore_version":
+                return sf.restore_version(self.mgr, sid, path, str(self._req(params, "id")), user=user)
+        except sf.FileError as e:
+            raise ApiError(e.code, str(e))
+        except OSError as e:
+            raise ApiError("io", "Windows refused that (the server may be using the file): %s" % (e.strerror or e))
+        raise ApiError("unknown_action", what)
 
     def _handle_logs_tail(self, params):
         sid = self._sid(params)

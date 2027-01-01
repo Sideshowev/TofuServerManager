@@ -69,11 +69,36 @@ def public_ip(timeout: float = 5.0) -> Optional[str]:
     return ip
 
 
+_VIRTUAL_NIC = re.compile(r"vethernet|virtualbox|vmware|vmnet|hyper-v|wsl|docker|vbox|loopback|"
+                          r"npcap|hamachi|zerotier|tap-|tun\d|br-|virbr|veth", re.I)
+
+
+def _route_ip() -> Optional[str]:
+    """The address this PC uses to reach the internet (no packet is sent)."""
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            s.connect(("192.0.2.1", 9))
+            return s.getsockname()[0]
+        finally:
+            s.close()
+    except OSError:
+        return None
+
+
 def lan_ips() -> List[str]:
-    out = []
+    """This PC's home-network addresses, the one friends' traffic really arrives on first.
+    Virtual adapters (VirtualBox's 192.168.56.1, Hyper-V/WSL, VMware, Docker) and
+    adapters that are switched off go last, so router and UPnP steps don't point at them."""
+    found = []          # (ip, adapter name, up)
     try:
         import psutil
+        try:
+            stats = psutil.net_if_stats()
+        except Exception:
+            stats = {}
         for name, addrs in psutil.net_if_addrs().items():
+            up = getattr(stats.get(name), "isup", True)
             for a in addrs:
                 if a.family != socket.AF_INET:
                     continue
@@ -83,19 +108,18 @@ def lan_ips() -> List[str]:
                     continue
                 if ip.is_private and not ip.is_loopback and not ip.is_link_local \
                         and ip not in ipaddress.ip_network("100.64.0.0/10"):
-                    out.append(a.address)
+                    found.append((a.address, name, up))
     except Exception:
         pass
-    if not out:   # fallback: the address used to reach the internet
-        try:
-            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            s.connect(("192.0.2.1", 9))
-            out.append(s.getsockname()[0])
-            s.close()
-        except OSError:
-            pass
-    # the interface with the default route first, roughly: 192.168 before 10./172.
-    return sorted(dict.fromkeys(out), key=lambda ip: (not ip.startswith("192.168."), ip))
+    route = _route_ip()
+    if not found:   # fallback: the address used to reach the internet
+        return [route] if route else []
+
+    def rank(item):
+        ip, name, up = item
+        return (not up, bool(_VIRTUAL_NIC.search(name or "")), ip != route,
+                not ip.startswith("192.168."), ip)
+    return list(dict.fromkeys(ip for ip, _n, _u in sorted(found, key=rank)))
 
 
 def expected_ports(srv: dict, mgr=None) -> List[dict]:

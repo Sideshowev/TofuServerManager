@@ -36,7 +36,12 @@ force-stops the whole process tree:
 |---|---|---|
 | Vintage Story / Stratum | `/stop` on the console | 120 s |
 | ARK: Survival Ascended | RCON `SaveWorld`, then `DoExit` | 120 s |
-| Source games, Rust | `quit` on the console | 60 s |
+| Source games (any game run by `srcds.exe`), Rust | `quit` on the console | 60 s |
+| Palworld | RCON `Save`, then `DoExit` | 60 s |
+| Project Zomboid | `quit` on the console (saves first) | 120 s |
+| Terraria | `exit` on the console (saves first) | 60 s |
+| Don't Starve Together | `c_shutdown(true)` on the console | 60 s |
+| Factorio (its own download) | `/quit` on the console (saves first) | 60 s |
 | Anything else | set **Stop command** in Edit Server | 60 s (`stopTimeout` to change) |
 
 Game-specific knowledge (stop commands, broadcasts, player counts, save folders,
@@ -141,8 +146,14 @@ with the shared theme and folders in `ui/app_common.py`. The engine is in `core/
   and can wait while players are online. Schedules run in the Watchdog.
 - **World backups & restore** — one-click backup of config + world/save data (the
   game is asked to save first; save folders outside the install, like
-  `%APPDATA%\VintagestoryData`, are included), and restore with an automatic safety
-  backup. Old backups are pruned (Settings → Backups to keep, default 10). Set
+  `%APPDATA%\VintagestoryData`, are included; so are worlds games keep in your Windows
+  user folders: Valheim, Project Zomboid, Don't Starve Together, Satisfactory, V Rising,
+  7 Days to Die, Core Keeper, Sons of the Forest, Space Engineers and Terraria, only that
+  server's own world when several share the folder), and restore with an automatic safety
+  backup. A restore puts the world back exactly as it was: the backup is checked first
+  (a damaged one changes nothing), world files made after it (new map regions, a newer
+  save) are removed so old and new aren't mixed (never in shared user folders), and nothing is restored if the safety
+  backup can't be made. Restoring the safety backup undoes a restore. Old backups are pruned (Settings → Backups to keep, default 10). Set
   `"savePaths": ["folder", ...]` on a server to back up exactly the folders you want.
 - **Server profiles** — export/import a server's full configuration as JSON, so you
   can move or share setups between machines.
@@ -186,6 +197,25 @@ If none of those exist, it **auto-downloads** SteamCMD from Valve's CDN into
 > that machine can't reach Steam's servers (firewall/proxy), not that SteamCMD is
 > missing. In that case, copy a working `SteamCMD` folder next to the app, or set the
 > exact `steamcmd.exe` path in Settings.
+
+When a download is interrupted (a dropped connection, Steam timing out, a big Workshop
+mod stopping part way), Tofu runs it again on its own, twice, after 15 and then 45
+seconds; the download carries on where it stopped. Problems that won't fix themselves
+are not retried: a full drive (the error says how much space is free), a wrong Steam
+password or Steam Guard code, Steam refusing logins for a while, or a game the account
+doesn't own. The error then says what to change.
+
+Before a first install on a drive with less than 50 GB free, Tofu asks Steam how big the
+game is and stops right away if it won't fit, saying how much more room is needed, instead
+of failing part way through a long download. When Steam doesn't say, the install goes
+ahead as before. Setting `check_room_before_install` to false turns the check off.
+
+SteamCMD runs take turns. Two downloads from the same SteamCMD folder at once (two
+servers' nightly updates at the same minute, or an install while the web panel checks
+for updates) break each other, so the second one waits for the first to finish, also
+when one comes from the app and the other from the Watchdog. A quick question to Steam
+(the latest build, the list of game versions) waits at most 90 seconds and otherwise
+says Steam didn't answer, instead of hanging.
 
 The server executable is auto-detected by scanning for a name that looks like a
 server binary (e.g. `*Server*.exe`, `srcds.exe`, `headless`). If it guesses wrong, fix
@@ -271,6 +301,17 @@ Pressing a running server tells you who's on and how to join; admins also get
 edited in place when Tofu restarts, rebuilt if someone deletes it, and grows by
 itself when you add servers.
 
+**An ARK cluster gets a block of its own**, under the other servers' buttons, so a
+dozen maps don't crowd the panel. The block is one message: a menu of the cluster's
+maps (pick one to start it, or to see who's on - the same as its button did) and two
+buttons, **Start ARK** (every stopped map, one at a time, each once the one before it
+has loaded) and **Stop ARK** (admins; players are warned first). In the status card
+the cluster has one line - maps up, people playing - and only the maps that are
+running get a line of their own. Who may start is the same as for any server (start
+role, running limit, cooldown). `/tofu-setup ark_section:` switches between this, *a
+button for every map in an ARK block of their own*, and *between the other servers*
+(how it was up to 1.1.7). The first start after updating posts the panel once more.
+
 **Slash commands** (server names autocomplete; answers only visible to whoever asked
 unless noted):
 
@@ -338,6 +379,23 @@ in the Watchdog log (`logs\agent.log`).
   message in game every N hours or at set times.
 - **Find existing servers** (Home): point Tofu at a folder and it finds servers
   that are already installed (by their program and Steam manifests) and adds them.
+  **Moving from WindowsGSM?** Point it at the WindowsGSM folder: each server comes
+  over with its name, ports, start options, CPU priority, auto restart / start /
+  update choices, its Steam server token (Source games) and its restart schedule
+  (plain daily, weekly or every-N-hours ones). Anything that doesn't carry over (the
+  map, max players, core pinning, the Discord webhook) is listed before you add it.
+  WindowsGSM's own files are only read; stop its servers there before starting them in Tofu.
+  **Names**: each found server gets a name you can change before adding - the one in
+  its own settings (the server name players see), else the game's name, with the
+  folder's name added only to tell two of the same game apart.
+  **Coming from an earlier Tofu or BaoBun Control Panel?** A fresh install starts with
+  an empty list - the old list isn't picked up by itself. Point *Find existing servers*
+  at a folder that holds the old program's folder (or the whole drive) and Tofu reads
+  that `servers.json`: every server whose folder still exists is offered as it was -
+  its name, start options, ports, start choices, and for ARK each map of the cluster
+  with the cluster's shared mods and passwords. Schedules, backup settings and the
+  Discord set-up aren't on that list. The old files are only read. Make sure the old
+  program isn't still running the same servers before you start them here.
 - **Second backup folder**: Settings > *Also copy every backup to* (another drive, a
   NAS, or a shared folder on another PC such as `\\BACKUP-PC\TofuSM-backups`). Old copies
   there are pruned the same way, every copy is size-checked, **Test** checks Tofu
@@ -350,10 +408,18 @@ in the Watchdog log (`logs\agent.log`).
 ## All settings (full settings editor)
 
 In the desktop app it's the server's **Settings** tab, which has three views:
-**Essentials** (the quick fields), **All settings** (this editor) and **Raw file**
+**Essentials** (the quick fields: server name, passwords and max players, written to
+wherever each game keeps them, launch options included; now also for The Forest,
+Empyrion, Eco, TShock, ASTRONEER, Starbound, Sunkenland, Rising World, Frozen Flame,
+Myth of Empires, Night of the Dead, Smalland, Hurtworld, PixARK, Foundry, Craftopia,
+Colony Survival, Medieval Engineers, Citadel and Necesse), **All settings** (this editor) and **Raw file**
 (the file as plain text, `.bak` kept on save). In the web panel it's under **Game
 settings** (admins), below the quick settings. It turns the game's own config file into a form, so nobody has to
-edit JSON, INI, XML, YAML or `.properties` files by hand:
+edit JSON, INI, XML, YAML or `.properties` files by hand. Saves also work on files you
+marked read-only (common for ARK's GameUserSettings.ini): Tofu writes your change and marks
+the file read-only again. When antivirus or another program holds a file for a moment, Tofu
+waits a couple of seconds and tries again, and if it stays held it says so instead of
+leaving a half-written file:
 
 - every setting in the file shows up: on/off switches, number boxes (with limits),
   dropdowns and text fields, grouped into sections you can open and close
@@ -484,6 +550,19 @@ is posted to Discord. The backup lists (desktop **Restore**, web **Backups**, Di
 restore one even after this PC's own copy is gone. Setting `backup_check_days` (7;
 0 = off) sets how often.
 
+Before every game update (Steam games and Vintage Story) Tofu backs up the world of
+each server the update touches, marked "Before a game update" with the game build in
+its note. If a server stops on its own within a day of an update, crash help says the
+game was just updated (build X to Y), suggests checking mods and plugins first, and
+names that backup, which brings back the world as it was (it doesn't undo the game
+update itself). Settings > *Back up the world before every game update* turns it off.
+
+When the second backup folder can't be reached at the moment of a backup (the NAS
+was asleep, the other PC was off, the USB drive was out), the copy isn't lost: the
+Watchdog notices and copies the missed backups once the folder is back (it tries every
+15 minutes while some are missing). Settings shows how many are waiting, with a
+**Copy now** button, and Discord is told if they've been missing for a day.
+
 ## First start
 
 On a fresh install Tofu opens a short walkthrough: what it does and what this PC can
@@ -513,7 +592,7 @@ changes who may join, who is banned and who is an admin, the same way for every 
 | Minecraft | whitelist.json + on/off | banned-players.json | ops.json | console while running; files (with the player's id) while stopped |
 | Vintage Story | /player … whitelist | /ban, /unban | /player … role admin | server must be running; lists read from Playerdata |
 | Valheim | permittedlist.txt | bannedlist.txt | adminlist.txt | Steam IDs; picked up while running |
-| ARK | PlayersExclusiveJoinList.txt + -exclusivejoin | BanPlayer over RCON | AllowedCheaterAccountIDs.txt | EOS IDs (ASA); allow list/admins apply after a restart |
+| ARK | PlayersExclusiveJoinList.txt + -exclusivejoin | BanPlayer over RCON | AllowedCheaterAccountIDs.txt (ASA) or AllowedCheaterSteamIDs.txt (ASE) | EOS IDs (ASA), Steam IDs (ASE); allow list/admins apply after a restart |
 | Rust, Project Zomboid, ... | - | console ban command | - | while running |
 
 Tick **Do it on all my … servers** (Discord: `everywhere`) to ban or allow someone on
@@ -646,7 +725,7 @@ button where Tofu can fix it:
 
 The web panel re-checks every 5 minutes; **Check again** runs it right away.
 
-## Crash help and Discord alerts
+## Crash help and alerts
 
 When a server stops by itself Tofu reads the end of its console and its exit
 code and says what went wrong in plain words - for example *Port 42420 is already
@@ -655,7 +734,7 @@ server ran out of memory*, *a mod failed to load* or *the world save looks
 damaged* - with what to do about it (and a download link where one helps). It shows
 on the card, in the crash pop-up, on the web panel and in the alert.
 
-**Settings > Set up Discord alerts** sends a Discord message when a server crashes,
+**Settings > Set up alerts** sends a Discord message when a server crashes,
 keeps crashing (auto-restart gave up), a game update or backup fails, the PC's RAM
 passes a limit (default 90%), a server drive gets low on space, or a server passes
 its own RAM limit (Edit Server > Advanced). Alerts go through the Tofu bot if it
@@ -663,6 +742,12 @@ runs (set `alert_channel_id` in `discord_config.json` for a separate channel), o
 through a Discord webhook URL (stored encrypted). The same alert is sent at most
 once per cooldown, so a crash loop doesn't flood the channel. **Send test alert**
 checks the setup.
+
+The same alerts can also go to your phone and other apps (up to 5 addresses, stored
+encrypted): an [ntfy](https://ntfy.sh) topic like `https://ntfy.sh/your-secret-name`
+(free phone app, no account), Slack and Slack-style webhooks (Mattermost, Google
+Chat), or any web address that takes JSON, such as a Home Assistant or n8n webhook.
+Plain `http://` is only accepted for computers on your home network.
 
 ## Web panel (let other admins help from any PC)
 
@@ -709,6 +794,24 @@ The client secret is stored encrypted (Windows DPAPI). Traffic stays inside
 Tailscale's encrypted tunnel. If someone loses their role, they lose access at
 their next login; to cut everyone off at once, untick *Turn on* and apply.
 
+### Access keys (bots and scripts)
+
+A Discord bot, a stream deck button or a script can't press "Log in with Discord".
+Give it an access key instead: web panel > **Server PC** > *Access keys*, or the
+desktop **Web Panel** window. A key can check status, start, stop and restart servers
+and send console commands, on every server or only on the ones you tick. It can never
+change settings, files, mods, backups or keys. Tofu shows the key once and keeps only
+a hash of it; delete a key and it stops working at once. The panel's network rules still
+apply (this PC, Tailscale, and the home network if allowed), and 10 wrong keys from one
+address lock that address out for 10 minutes.
+
+```
+curl -H "Authorization: Bearer tofu_..." http://my-pc.tail1234.ts.net:8765/api/status
+curl -H "Authorization: Bearer tofu_..." -H "Content-Type: application/json" \
+     -d '{"action":"server.restart","params":{"server_id":"..."}}' \
+     http://my-pc.tail1234.ts.net:8765/api/action
+```
+
 ## Game presets
 
 Click **+ Add Server** and pick a game: over 200 presets that fill in the type,
@@ -720,7 +823,7 @@ Newer survival games include Core Keeper, Abiotic Factor, Icarus, Soulmask, ASKA
 Return to Moria, VEIN, The Front, Myth of Empires, Smalland, Night of the Dead,
 Frozen Flame, Necesse, Craftopia, Stationeers, Empyrion, Last Oasis; shooters and
 PvP include Squad 44 (Post Scriptum), Insurgency: Sandstorm, Rising Storm 2,
-Mordhau, Pavlov, Holdfast, Ground Branch, Operation: Harsh Doorstop and Bannerlord,
+Mordhau, Holdfast, Ground Branch, Operation: Harsh Doorstop and Bannerlord,
 next to Arma 3 / Reforger, DayZ, Squad, CS2 and the Source classics. Also on
 SteamCMD: SCUM, HumanitZ, The Isle (Evrima), Sunkenland, Dead Matter, Nightingale,
 Windrose, StarRupture, Voyagers of Nera, TerraTech Worlds, Plains of Pain, PixARK,
@@ -820,6 +923,7 @@ type in:
 | V Rising | `ServerHostSettings.json`: `"Rcon": {"Enabled": true, "Port": ..., "Password": ...}` |
 | Arma 3 / DayZ (BattlEye RCon) | `BattlEye\beserver_x64.cfg` (or `-bepath` / `<profiles>\BattlEye`): `RConPassword`, `RConPort` |
 | Arma Reforger (BattlEye RCon) | `config.json`: `"rcon": {"address": "127.0.0.1", "port": 19999, "password": "..."}` |
+| 7 Days to Die (telnet console) | `serverconfig.xml` (or the file named by `-configfile`): `TelnetEnabled`, `TelnetPort` (8081), `TelnetPassword` (none = only this PC can connect). Used to save and shut down cleanly. |
 | Minecraft | `server.properties`: `enable-rcon=true`, `rcon.port`, `rcon.password` |
 | Project Zomboid | the server `.ini`: `RCONPort`, `RCONPassword` |
 | Source games (GMod, CS2, TF2...) | `+rcon_password` or `rcon_password` in `server.cfg` |
@@ -907,6 +1011,15 @@ Each map gets:
   unchecked. "The Island Reforged" is a reforge of the official Island: it uses
   the same `TheIsland_WP` level but adds `-MapModID=1460513` to load the modded
   version.
+- **Any other community map**: under Custom maps (desktop) / "A map that isn't
+  listed" (web), **Find a map on CurseForge** searches CurseForge's ARK: Survival
+  Ascended Maps list - most popular first, or by name or author - and fills in the
+  map's name, Project ID and the map ID its page gives. Check the map ID before you
+  add it: when the page states one ending in `_WP` Tofu uses it; when it only gives a
+  plain name (or several), Tofu says so and you pick or type the right one. This uses
+  CurseForge's own API with your CurseForge API key (the one in the Mods tab
+  options) - CurseForge doesn't allow programs to read its website. Without a key
+  you can still type the three fields by hand.
 - Unique ports (Game/Query/RCON, stepped by 2 to avoid the +1 query-port clash).
 - `-clusterid` (shared, so players can transfer between maps) and a per-map
   `-AltSaveDirectoryName` (separate save folders).
@@ -936,11 +1049,30 @@ web panel) works on a whole cluster at once - or on a single ARK server.
   another one (`NPCReplacements` in Game.ini). Mod creatures can be added by class
   name. **Wipe wild creatures** clears the wild ones on running maps afterwards
   (`DestroyWildDinos`) - tamed creatures are never touched.
+  With several install folders, a save here only puts what you changed on every
+  map, so creatures set apart per map (below) stay apart; those show as *Set by map*.
+- **Creatures > By map...** ("where creatures live"): one row per creature, one tick
+  per map. Tick the maps where it spawns in the wild; the others get a *Never
+  spawns* rule for it. Every map in the cluster loads the same mods, so its tames can
+  still be brought to any map - a creature that lives on two maps is a reason to go
+  there. Spawn rules belong to an install folder, so maps that share one move
+  together; to set them apart, give a map its own folder first (see below).
+- **Mod list...** (on Creatures and Loot): the cluster's own list of mod creatures and
+  mod items, so they can be picked by name everywhere. Paste what the mod's page
+  lists - blueprint paths, `cheat summon ...` / `cheat giveitem ...` codes or class
+  names, one per line (`Thorny Dragon: Thorn_Character_BP_C` keeps the name) - or
+  **Look in downloaded mods**, which reads creature and item names out of the mod
+  files the server has downloaded (best effort; it runs nothing). Kept in
+  `ark_mod_things.json` next to Tofu's settings.
 - **Loot**: change what supply drops, cave and deep-sea crates, boss rewards and
   boss/alpha drops give. Per crate: *Add to its normal loot* or *Replace its loot*,
   how many items it gives, and per item the amount, quality (Primitive ->
   Ascendant), blueprint chance and how likely it is (`ConfigOverrideSupplyCrateItems`).
   Hand-written entries Tofu can't show as a list are kept untouched.
+  **Mod items into drops...** puts the mod items you tick into every drop you tick in
+  one go, as an extra item set called "Mod items" (same amount, quality and
+  blueprint chance for all); a drop's normal loot stays, and **Take them out
+  again** removes that set.
 - **Rules**: rates, world, players, tames, transfers (upload/download blocks, how
   long uploads are kept, the tame level cap that must match on every map) and loot
   quality - blank means ARK's default.
@@ -970,6 +1102,14 @@ rules (upload/download blocks, how long uploads are kept, the tame level cap...)
 always go to every map, and Health only flags those if they drift apart (**Copy
 settings** copies just them). Update both installs when ARK updates (Update on each
 map), and use Open Firewall on the moved map once.
+
+The copy holds ARK's own files only. If the ARK install folder also holds other
+things - another server's folder, another game - Tofu leaves those out and names
+them before it copies, and Health shows a warning with the folders that aren't
+ARK's and whether a server in Tofu runs from them. (Up to 1.1.4 the copy took
+everything in the folder, so a map's own folder could end up with a copy of every
+other game that sat beside ARK.) Cluster setup also warns before ARK is downloaded
+into a folder of other games: a folder just for ARK is easier to keep apart.
 
 **Browsing ARK mods**: the web panel's Mods tab can search CurseForge (popular,
 updated, newest...) with pictures and descriptions, and install a mod on every map
@@ -1020,6 +1160,37 @@ each server's logs for player joins (patterns come from the game plugin; set
   { "force_start_list": ["server_id"], "never_auto_start": ["other_id"] }
   ```
 
+## When Windows shuts down or restarts
+
+A Windows Update restart in the night, or someone pressing Restart, no longer cuts the
+servers off mid-game. The Watchdog asks Windows to wait (the shutdown screen shows
+"Tofu: saving your game worlds"), tells every running server to save, stops them all
+cleanly at the same time (about a minute and a half at most), and notes which ones were
+running. When the PC starts again, those count as "running before shutdown" for Smart
+boot above, so they come back. Switch it off in Settings > Keep running.
+
+## When a game says little: its own log, and ARK's RCON
+
+**7 Days to Die** prints next to nothing; its log goes to a file. Tofu names that file on the launch
+line (`-logfile logs\output_log_dedi.txt`, in the server folder, the way the game's own
+startdedicated.bat does) and copies every line into the server's console while it runs, so the
+console, "why did it stop" and the diagnostics zip show what the game said. Your own `-logfile`
+and `-configfile` are kept as they are; `-dedicated` stays the last option.
+
+**ARK** takes commands only over RCON. Cluster maps are made with `?RCONEnabled=True`, and a map that
+has an admin password and an RCON port but no RCONEnabled gets it added at its next start (the console
+says so). A map where you wrote `RCONEnabled=False` yourself is left alone. ARK World > Health warns when
+Tofu can't talk to a map.
+
+**Start all / Restart one by one** (ARK World > Health) go on to the next map as soon as the last one
+has loaded. Tofu takes any of these as "loaded": the map answered over RCON, ARK's own log
+(ShooterGame\Saved\Logs) says it is advertising for join, or - when neither can be read - the map's
+memory has stood still for two minutes, five minutes or more after its start. If none of these
+shows within 15 minutes Tofu starts the next map anyway and names the slow one afterwards.
+
+**A server that never comes up** is restarted 5 times, not for ever: a run only wipes the count of tries
+once players could get in (for games Tofu has seen ready before), or after 30 minutes.
+
 ## Nightly restart
 
 Settings > **Nightly restart & start at boot**. Every night at the time you pick
@@ -1048,6 +1219,11 @@ stores no password but can't open network folders (`\\PC\folder`); **with networ
 access** has Windows ask for your password once (in its own window - Tofu never sees
 it) so backups to another PC and servers on network folders keep working. Checkup
 warns when something needs the network version.
+
+If this was set up while the app was still called BaoBun Control Panel, that old program may still
+be running your servers. Stop the servers, then press **Set up (simple)** or **Set up with network
+access** here: it takes away the old start-at-boot task and closes the old program too. Then turn the
+**Watchdog** on (top of the main window).
 
 ## Public status page (for friends, no login)
 
@@ -1101,6 +1277,28 @@ separate machine (more cores/RAM, never interrupted by your gaming).
 The desktop app always manages the servers of the PC it runs on, so day to day you
 use the web panel (or the Discord bot) from your own PC and the desktop app on the
 host itself.
+
+## Updating from a zip in one step (update.bat)
+
+When you get a new `TofuServerManager*.zip`, leave it in **Downloads** (or put it next
+to `update.bat`) and double-click **`update.bat`** in your Tofu source folder - the
+folder with `build_installer.bat` in it. It:
+
+1. picks the newest `TofuServerManager*.zip` from this folder or Downloads (you can
+   also drop a zip onto `update.bat`),
+2. copies its files into the folder - never over `servers.json`, `settings.json`,
+   your backups, logs or anything a build made,
+3. runs `build_installer.bat`,
+4. runs the installer it made, without the setup pages.
+
+Installing while Tofu runs is fine: it moves to the new version by itself once nobody
+is playing, or right away with **Update ready** in the top bar (see below). A zip
+older than the folder is refused (`update.bat --force` goes back on purpose), and if
+the build fails nothing is installed. With no zip to be found it builds and installs
+what is in the folder. `update.bat --no-install` stops after the build.
+
+The first time, the folder has no `update.bat` yet (it came with 1.1.6): unzip the
+zip, then run the `update.bat` inside it.
 
 ## Rebuilding the executable
 

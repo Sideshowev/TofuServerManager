@@ -60,7 +60,13 @@ PROFILES: Dict[str, dict] = {
     "1874900": {"name": "Arma Reforger", "stdin": False, "protocol": "battleye",
                 "setup": "Add an \"rcon\": {\"address\": \"127.0.0.1\", \"port\": 19999, \"password\": \"...\"} "
                          "block to the server's config.json."},
-    "380870": {"name": "Project Zomboid", "stdin": True, "marker": False},
+    # 7 Days to Die: telnet console (TelnetEnabled / TelnetPort / TelnetPassword in its config)
+    "294420": {"name": "7 Days to Die", "stdin": False, "protocol": "telnet",
+               "broadcast": 'say "{message}"', "stop": ["saveworld", "shutdown"], "save": "saveworld",
+               "setup": "Turn on the telnet console in the server's config: TelnetEnabled=true and a "
+                        "TelnetPort (8081 by default)."},
+    "380870": {"name": "Project Zomboid", "stdin": True, "marker": False,
+               "broadcast": 'servermsg "{message}"', "stop": ["quit"], "save": "save"},
     "minecraft": {"name": "Minecraft", "stdin": True, "marker": False},
     "4020": {"name": "Garry's Mod", "stdin": True, "marker": True},
     "730": {"name": "Counter-Strike 2", "stdin": True, "marker": True},
@@ -118,11 +124,15 @@ def _detect(srv: dict, k: str) -> Optional[dict]:
     if k in ("2430930", "376030"):
         port = _int(get_arg(args, "RCONPort")) or _int(_url(args, "RCONPort"))
         pw = _url(args, "ServerAdminPassword")
-        enabled = _truthy(_url(args, "RCONEnabled")) or port is not None
+        # RCONEnabled on the launch line wins, then the game's settings file. With neither, Tofu
+        # turns it on itself at the next start (core/game_defaults.py), so a port counts as on.
+        said = _url(args, "RCONEnabled")
+        if said in (None, ""):
+            said = safe(("ini", GUS, "ServerSettings", "RCONEnabled"))
+        enabled = _truthy(said) if said not in (None, "") else port is not None
         if not (port and pw):
             port = port or _int(safe(("ini", GUS, "ServerSettings", "RCONPort")))
             pw = pw or safe(("ini", GUS, "ServerSettings", "ServerAdminPassword"))
-            enabled = enabled or _truthy(safe(("ini", GUS, "ServerSettings", "RCONEnabled")))
         if pw and enabled:
             return {"port": port or 27020, "password": pw}
         return None
@@ -152,6 +162,13 @@ def _detect(srv: dict, k: str) -> Optional[dict]:
         return {"port": _int(safe(("ini", "{pzini}", None, "RCONPort"))) or 27015, "password": pw} if pw else None
     if k in ("233780", "223350"):
         return _battleye_cfg(srv)
+    if k == "294420":
+        # on unless the config turns it off; with no password it only answers this PC
+        on = safe(("xml_prop", "{sdtdcfg}", "TelnetEnabled"))
+        if on is not None and not _truthy(on):
+            return None
+        return {"port": _int(safe(("xml_prop", "{sdtdcfg}", "TelnetPort"))) or 8081,
+                "password": safe(("xml_prop", "{sdtdcfg}", "TelnetPassword")) or ""}
     if k == "1874900":
         pw = safe(("json", "{config}", "rcon.password"))
         port = _int(safe(("json", "{config}", "rcon.port")))
@@ -234,7 +251,7 @@ def info(srv: dict, max_age: float = 20.0) -> Optional[dict]:
     except Exception:
         found = None
     res = None
-    if found and found.get("password"):
+    if found and (found.get("password") or PROFILES[k].get("protocol") == "telnet"):
         res = {"host": "127.0.0.1", "port": int(found["port"]), "password": str(found["password"]),
                "marker": bool(PROFILES[k].get("marker")), "protocol": PROFILES[k].get("protocol") or "source"}
     _cache[str(sig)] = (time.time(), res)
@@ -251,6 +268,9 @@ def send(srv: dict, command: str, timeout: float = 10.0) -> str:
     if not i:
         prof = profile(srv) or {}
         raise RuntimeError("RCON isn't set up for this server. " + (prof.get("setup") or ""))
+    if i.get("protocol") == "telnet":
+        from core import telnet7d
+        return telnet7d.command(i["host"], i["port"], i["password"], command, timeout=timeout)
     if i.get("protocol") == "battleye":
         from core import battleye
         return battleye.command(i["host"], i["port"], i["password"], command, timeout=timeout)
@@ -259,20 +279,38 @@ def send(srv: dict, command: str, timeout: float = 10.0) -> str:
                              use_marker=i["marker"])
 
 
-def parse_players(k: str, text: str) -> Optional[List[str]]:
-    """Player names from a ListPlayers / ShowPlayers reply."""
+def parse_player_rows(k: str, text: str) -> Optional[List[dict]]:
+    """Like parse_players, with each player's ID where the game gives one (for kick and ban)."""
     if text is None:
         return None
     lines = [l.strip() for l in str(text).splitlines() if l.strip()]
     if k == "2394010":   # name,playeruid,steamid
-        return [l.split(",")[0] for l in lines[1:] if "," in l and l.split(",")[0]]
+        out = []
+        for l in lines[1:]:
+            cols = [c.strip() for c in l.split(",")]
+            if len(cols) >= 2 and cols[0]:
+                sid = cols[2] if len(cols) >= 3 and re.fullmatch(r"\d{17}", cols[2]) else ""
+                out.append({"name": cols[0], "id": sid} if sid else {"name": cols[0]})
+        return out
     if k in ("2430930", "376030"):   # "0. Name, 0002..." / "No Players Connected"
         out = []
         for l in lines:
-            m = re.match(r"^\d+\.\s*(.+?),\s*\S+$", l)
+            m = re.match(r"^\d+\.\s*(.+?),\s*(\S+)$", l)
             if m:
-                out.append(m.group(1))
+                pid = m.group(2) if re.fullmatch(r"[0-9a-fA-F]{32}|\d{17}", m.group(2)) else ""
+                out.append({"name": m.group(1), "id": pid} if pid else {"name": m.group(1)})
         return out
+    names = parse_players(k, text)
+    return None if names is None else [{"name": n} for n in names]
+
+
+def parse_players(k: str, text: str) -> Optional[List[str]]:
+    """Player names from a ListPlayers / ShowPlayers reply."""
+    if text is None:
+        return None
+    if k in ("2394010", "2430930", "376030"):
+        return [r["name"] for r in parse_player_rows(k, text)]
+    lines = [l.strip() for l in str(text).splitlines() if l.strip()]
     if k == "443030":   # "Idx | Char name | Player name | ..."
         out = []
         for l in lines[1:]:

@@ -1,0 +1,2041 @@
+{
+ "files": {
+  "Game rules": {
+   "BabyCuddleGracePeriodMultiplier": {
+    "default": 1.0,
+    "group": "Rates",
+    "help": "How long a missed cuddle waits before imprint drops.",
+    "label": "Cuddle grace period",
+    "min": 0,
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "BabyCuddleIntervalMultiplier": {
+    "default": 1.0,
+    "group": "Rates",
+    "help": "Lower = babies ask for care more often.",
+    "label": "Time between imprint cuddles",
+    "min": 0,
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "BabyCuddleLoseImprintQualitySpeedMultiplier": {
+    "default": 1.0,
+    "group": "Rates",
+    "help": "How fast imprint drops after the grace period.",
+    "label": "Imprint loss speed",
+    "min": 0,
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "BabyFoodConsumptionSpeedMultiplier": {
+    "default": 1.0,
+    "group": "Rates",
+    "help": "Lower = babies eat less.",
+    "label": "Baby food use",
+    "min": 0,
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "BabyImprintAmountMultiplier": {
+    "default": 1.0,
+    "group": "Rates",
+    "help": "Higher = more imprint each time.",
+    "label": "Imprint per cuddle",
+    "min": 0,
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "BabyImprintingStatScaleMultiplier": {
+    "default": 1.0,
+    "group": "Rates",
+    "help": "How much imprinting boosts stats. 0 turns it off.",
+    "label": "Imprint stat bonus",
+    "min": 0,
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "BabyMatureSpeedMultiplier": {
+    "default": 1.0,
+    "group": "Rates",
+    "help": "Higher = babies grow up faster.",
+    "label": "Baby growth speed",
+    "min": 0,
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "BaseTemperatureMultiplier": {
+    "by_game": {
+     "2430930": {
+      "hidden": true
+     }
+    },
+    "default": 1.0,
+    "group": "World",
+    "help": "Lower = colder world, higher = hotter.",
+    "label": "Base temperature",
+    "min": 0,
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "CraftXPMultiplier": {
+    "default": 1.0,
+    "group": "Rates",
+    "help": "XP from crafting. 1 = normal.",
+    "label": "XP from crafting",
+    "min": 0,
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "CropDecaySpeedMultiplier": {
+    "default": 1.0,
+    "group": "Rates",
+    "help": "Higher = crops in plots decay slower.",
+    "label": "Crop decay",
+    "min": 0,
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "CropGrowthSpeedMultiplier": {
+    "default": 1.0,
+    "group": "Rates",
+    "help": "Higher = crops grow faster.",
+    "label": "Crop growth speed",
+    "min": 0,
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "CustomRecipeEffectivenessMultiplier": {
+    "default": 1.0,
+    "group": "Rates",
+    "help": "Custom recipe strength. 1 = normal.",
+    "label": "Custom recipe strength",
+    "min": 0,
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "DestroyTamesOverLevelClamp": {
+    "default": 0,
+    "group": "World",
+    "help": "Tames over this level are deleted on start. 0 = off (official uses 450).",
+    "label": "Remove tames above level",
+    "min": 0,
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "int"
+   },
+   "DinoHarvestingDamageMultiplier": {
+    "default": 3.2,
+    "group": "Rates",
+    "help": "Higher = creatures harvest faster.",
+    "label": "Creature harvesting power",
+    "min": 0,
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "EggHatchSpeedMultiplier": {
+    "default": 1.0,
+    "group": "Rates",
+    "help": "Higher = eggs hatch faster.",
+    "label": "Egg hatch speed",
+    "min": 0,
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "FastDecayInterval": {
+    "by_game": {
+     "2430930": {
+      "hidden": true
+     }
+    },
+    "default": 43200,
+    "group": "World",
+    "help": "Decay time for lone pillars and foundations; needs FastDecayUnsnappedCoreStructures.",
+    "label": "Fast decay time (seconds)",
+    "min": 0,
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "int"
+   },
+   "FishingLootQualityMultiplier": {
+    "default": 1.0,
+    "group": "Rates",
+    "help": "1 to 5.",
+    "label": "Fishing loot quality",
+    "max": 5,
+    "min": 1,
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "FuelConsumptionIntervalMultiplier": {
+    "default": 1.0,
+    "group": "Rates",
+    "help": "Interval of fuel use; higher = fuel lasts longer.",
+    "label": "Fuel burn interval",
+    "min": 0,
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "GenericXPMultiplier": {
+    "default": 1.0,
+    "group": "Rates",
+    "help": "XP over time. 1 = normal.",
+    "label": "XP over time",
+    "min": 0,
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "GlobalCorpseDecompositionTimeMultiplier": {
+    "by_game": {
+     "2430930": {
+      "hidden": true
+     }
+    },
+    "default": 1.0,
+    "group": "Rates",
+    "help": "Higher = bodies last longer.",
+    "label": "Corpse lifetime",
+    "min": 0,
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "GlobalItemDecompositionTimeMultiplier": {
+    "default": 1.0,
+    "group": "Rates",
+    "help": "Higher = dropped items and loot bags last longer.",
+    "label": "Dropped item lifetime",
+    "min": 0,
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "GlobalSpoilingTimeMultiplier": {
+    "default": 1.0,
+    "group": "Rates",
+    "help": "Higher = food lasts longer.",
+    "label": "Food spoil time",
+    "min": 0,
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "HairGrowthSpeedMultiplier": {
+    "by_game": {
+     "2430930": {
+      "default": 0.0
+     },
+     "376030": {
+      "default": 1.0
+     }
+    },
+    "group": "Rates",
+    "help": "Higher = hair grows faster.",
+    "label": "Hair growth speed",
+    "min": 0,
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "HarvestXPMultiplier": {
+    "default": 1.0,
+    "group": "Rates",
+    "help": "XP from harvesting. 1 = normal.",
+    "label": "XP from harvesting",
+    "min": 0,
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "KillXPMultiplier": {
+    "default": 1.0,
+    "group": "Rates",
+    "help": "XP from kills. 1 = normal.",
+    "label": "XP from kills",
+    "min": 0,
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "LayEggIntervalMultiplier": {
+    "default": 1.0,
+    "group": "Rates",
+    "help": "Higher = eggs are laid less often.",
+    "label": "Time between laid eggs",
+    "min": 0,
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "LimitGeneratorsNum": {
+    "default": 3,
+    "games": [
+     "2430930"
+    ],
+    "group": "World",
+    "help": "",
+    "label": "Max generators in an area",
+    "min": 0,
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "int"
+   },
+   "LimitTurretsNum": {
+    "by_game": {
+     "2430930": {
+      "hidden": true
+     }
+    },
+    "default": 100,
+    "group": "World",
+    "help": "",
+    "label": "Max turrets in an area",
+    "min": 0,
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "int"
+   },
+   "LimitTurretsRange": {
+    "by_game": {
+     "2430930": {
+      "hidden": true
+     }
+    },
+    "default": 10000.0,
+    "group": "World",
+    "help": "Area size in Unreal units.",
+    "label": "Turret limit range",
+    "min": 0,
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "MatingIntervalMultiplier": {
+    "default": 1.0,
+    "group": "Rates",
+    "help": "Lower = creatures can mate again sooner (0.5 = 50% sooner).",
+    "label": "Time between matings",
+    "min": 0,
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "MatingSpeedMultiplier": {
+    "default": 1.0,
+    "group": "Rates",
+    "help": "Higher = mating finishes faster.",
+    "label": "Mating speed",
+    "min": 0,
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "MaxAlliancesPerTribe": {
+    "by_game": {
+     "2430930": {
+      "hidden": true
+     }
+    },
+    "group": "Players",
+    "help": "Not set = no limit.",
+    "label": "Max alliances per tribe",
+    "min": 0,
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "int"
+   },
+   "MaxFallSpeedMultiplier": {
+    "default": 1.0,
+    "group": "Players",
+    "help": "Higher = players can fall further without damage.",
+    "label": "Fall damage tolerance",
+    "min": 0,
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "MaxNumberOfPlayersInTribe": {
+    "default": 0,
+    "group": "Players",
+    "help": "0 = no limit; 1 turns tribes off.",
+    "label": "Max players per tribe",
+    "min": 0,
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "int"
+   },
+   "MaxTribeLogs": {
+    "by_game": {
+     "2430930": {
+      "hidden": true
+     }
+    },
+    "default": 400,
+    "group": "Players",
+    "help": "How many tribe log lines are shown.",
+    "label": "Tribe log entries",
+    "min": 0,
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "int"
+   },
+   "MaxTribesPerAlliance": {
+    "by_game": {
+     "2430930": {
+      "hidden": true
+     }
+    },
+    "group": "Players",
+    "help": "Not set = no limit.",
+    "label": "Max tribes per alliance",
+    "min": 0,
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "int"
+   },
+   "PassiveTameIntervalMultiplier": {
+    "by_game": {
+     "2430930": {
+      "hidden": true
+     }
+    },
+    "default": 1.0,
+    "group": "Rates",
+    "help": "How often passive-tame creatures ask for food.",
+    "label": "Passive tame request interval",
+    "min": 0,
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "PlayerHarvestingDamageMultiplier": {
+    "default": 1.0,
+    "group": "Rates",
+    "help": "Higher = players harvest faster.",
+    "label": "Player harvesting power",
+    "min": 0,
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "PoopIntervalMultiplier": {
+    "default": 1.0,
+    "group": "Rates",
+    "help": "Higher = less often.",
+    "label": "Time between poops",
+    "min": 0,
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "PvPZoneStructureDamageMultiplier": {
+    "by_game": {
+     "2430930": {
+      "hidden": true
+     }
+    },
+    "default": 6.0,
+    "group": "World",
+    "help": "Damage structures take in caves; 1 = same as outside.",
+    "label": "Cave structure damage",
+    "min": 0,
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "ResourceNoReplenishRadiusPlayers": {
+    "default": 1.0,
+    "group": "World",
+    "help": "Higher = resources stay away from players further.",
+    "label": "No regrowth near players",
+    "min": 0,
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "ResourceNoReplenishRadiusStructures": {
+    "default": 1.0,
+    "group": "World",
+    "help": "Higher = resources stay away from buildings further.",
+    "label": "No regrowth near buildings",
+    "min": 0,
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "SpecialXPMultiplier": {
+    "default": 1.0,
+    "group": "Rates",
+    "help": "XP from special events. 1 = normal.",
+    "label": "XP from special events",
+    "min": 0,
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "StructureDamageRepairCooldown": {
+    "by_game": {
+     "2430930": {
+      "hidden": true
+     }
+    },
+    "default": 180,
+    "group": "World",
+    "help": "Wait after damage before repairing. 0 = none.",
+    "label": "Repair cooldown (seconds)",
+    "min": 0,
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "int"
+   },
+   "SupplyCrateLootQualityMultiplier": {
+    "default": 1.0,
+    "group": "Rates",
+    "help": "1 to 5.",
+    "label": "Supply crate loot quality",
+    "max": 5,
+    "min": 1,
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "TamedDinoCharacterFoodDrainMultiplier": {
+    "default": 1.0,
+    "group": "Rates",
+    "help": "Tamed creature hunger. 1 = normal.",
+    "label": "Tamed creature hunger",
+    "min": 0,
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "TamedDinoTorporDrainMultiplier": {
+    "by_game": {
+     "2430930": {
+      "hidden": true
+     }
+    },
+    "default": 1.0,
+    "group": "Rates",
+    "help": "Tamed creature torpor loss. 1 = normal.",
+    "label": "Tamed creature torpor loss",
+    "min": 0,
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "TribeSlotReuseCooldown": {
+    "by_game": {
+     "2430930": {
+      "hidden": true
+     }
+    },
+    "default": 0.0,
+    "group": "Players",
+    "help": "A slot freed by someone leaving stays locked this long.",
+    "label": "Tribe slot cooldown (s)",
+    "min": 0,
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "WildDinoCharacterFoodDrainMultiplier": {
+    "default": 1.0,
+    "group": "Rates",
+    "help": "Wild creature hunger. 1 = normal.",
+    "label": "Wild creature hunger",
+    "min": 0,
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "WildDinoTorporDrainMultiplier": {
+    "default": 1.0,
+    "group": "Rates",
+    "help": "Higher = knocked-out wild creatures wake sooner.",
+    "label": "Wild creature torpor loss",
+    "min": 0,
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "WirelessCraftingRangeOverride": {
+    "default": 3000,
+    "games": [
+     "2430930"
+    ],
+    "group": "World",
+    "help": "Range in Unreal units.",
+    "label": "Wireless crafting range",
+    "min": 0,
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "int"
+   },
+   "bAllowFlyerSpeedLeveling": {
+    "default": false,
+    "group": "World",
+    "help": "Flyers can level movement speed. On ARK: Survival Ascended also needs bAllowSpeedLeveling.",
+    "label": "Flyer speed levelling",
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "bAllowPlatformSaddleMultiFloors": {
+    "default": false,
+    "group": "World",
+    "help": "",
+    "label": "Multi-floor platform saddles",
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "bAllowSpeedLeveling": {
+    "default": false,
+    "games": [
+     "2430930"
+    ],
+    "group": "World",
+    "help": "Players and non-flying creatures can level movement speed.",
+    "label": "Movement speed levelling",
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "bAllowUnclaimDinos": {
+    "default": true,
+    "group": "World",
+    "help": "",
+    "label": "Allow unclaiming tames",
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "bAllowUnlimitedRespecs": {
+    "default": false,
+    "group": "Players",
+    "help": "No 24-hour cooldown on Mindwipe Tonic.",
+    "label": "Unlimited Mindwipes",
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "bAutoUnlockAllEngrams": {
+    "default": false,
+    "group": "Players",
+    "help": "Every engram is unlocked for everyone.",
+    "label": "Unlock all engrams",
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "bDisableDinoBreeding": {
+    "by_game": {
+     "2430930": {
+      "hidden": true
+     }
+    },
+    "default": false,
+    "group": "World",
+    "help": "",
+    "label": "No breeding",
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "bDisableDinoRiding": {
+    "by_game": {
+     "2430930": {
+      "hidden": true
+     }
+    },
+    "default": false,
+    "group": "World",
+    "help": "",
+    "label": "No riding",
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "bDisableDinoTaming": {
+    "by_game": {
+     "2430930": {
+      "hidden": true
+     }
+    },
+    "default": false,
+    "group": "World",
+    "help": "",
+    "label": "No taming",
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "bDisableFriendlyFire": {
+    "default": false,
+    "group": "Players",
+    "help": "Tribe mates, tames and structures cannot hurt each other.",
+    "label": "No friendly fire",
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "bDisableLootCrates": {
+    "default": false,
+    "group": "World",
+    "help": "Supply crates do not spawn (artifact crates still do).",
+    "label": "No loot crates",
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "bDisablePhotoMode": {
+    "default": false,
+    "games": [
+     "2430930"
+    ],
+    "group": "Players",
+    "help": "",
+    "label": "No photo mode",
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "bDisableStructurePlacementCollision": {
+    "default": false,
+    "group": "World",
+    "help": "Structures can clip into the ground and rocks.",
+    "label": "Build into terrain",
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "bDisableWirelessCrafting": {
+    "default": false,
+    "games": [
+     "2430930"
+    ],
+    "group": "World",
+    "help": "No crafting from Tek Dedicated Storage at range.",
+    "label": "No wireless crafting",
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "bIncreasePvPRespawnInterval": {
+    "by_game": {
+     "2430930": {
+      "hidden": true
+     }
+    },
+    "default": true,
+    "group": "Players",
+    "help": "Adds extra respawn time when killed repeatedly in PvP.",
+    "label": "Longer PvP respawn",
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "bLimitTurretsInRange": {
+    "by_game": {
+     "2430930": {
+      "hidden": true
+     }
+    },
+    "default": true,
+    "group": "World",
+    "help": "",
+    "label": "Limit turrets in an area",
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "bPassiveDefensesDamageRiderlessDinos": {
+    "default": false,
+    "group": "World",
+    "help": "Spike walls damage wild and riderless creatures.",
+    "label": "Spikes hurt riderless creatures",
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "bPvEAllowTribeWar": {
+    "default": true,
+    "group": "Players",
+    "help": "Tribes can declare war on each other in PvE.",
+    "label": "Tribe wars in PvE",
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "bPvEDisableFriendlyFire": {
+    "default": false,
+    "group": "Players",
+    "help": "",
+    "label": "No friendly fire (PvE)",
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "bShowCreativeMode": {
+    "default": false,
+    "group": "Other",
+    "help": "Adds a creative mode toggle to the pause menu.",
+    "label": "Creative mode button",
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "bUseCorpseLocator": {
+    "by_game": {
+     "2430930": {
+      "hidden": true
+     }
+    },
+    "default": true,
+    "group": "Players",
+    "help": "Green light beam where your body lies.",
+    "label": "Corpse beacon",
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "bUseSingleplayerSettings": {
+    "default": false,
+    "group": "World",
+    "help": "Balances the game for very few players.",
+    "label": "Single-player balance",
+    "section": "/Script/ShooterGame.ShooterGameMode",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   }
+  },
+  "Server settings": {
+   "ActiveMods": {
+    "group": "Mods",
+    "help": "Mod IDs separated by commas, no spaces; the first has top priority.",
+    "label": "Mods",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "text"
+   },
+   "AdminLogging": {
+    "default": false,
+    "group": "Logs",
+    "help": "Logs all admin commands to the in-game chat for everyone.",
+    "label": "Show admin commands in chat",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "AllowAnyoneBabyImprintCuddle": {
+    "default": false,
+    "group": "World",
+    "help": "Any player can care for a baby, not just the imprinter.",
+    "label": "Anyone can cuddle babies",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "AllowCaveBuildingPvE": {
+    "default": false,
+    "group": "World",
+    "help": "Lets players build in caves on PvE.",
+    "label": "Build in caves (PvE)",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "AllowCaveBuildingPvP": {
+    "default": true,
+    "group": "World",
+    "help": "Off stops building in caves on PvP.",
+    "label": "Build in caves (PvP)",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "AllowCryoFridgeOnSaddle": {
+    "default": false,
+    "games": [
+     "2430930"
+    ],
+    "group": "World",
+    "help": "Cryofridges can go on platform saddles and rafts.",
+    "label": "Cryofridge on saddles",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "AllowFlyerCarryPvE": {
+    "default": false,
+    "group": "World",
+    "help": "Flyers can pick up wild creatures in PvE.",
+    "label": "Flyers carry wild creatures (PvE)",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "AllowFlyingStaminaRecovery": {
+    "by_game": {
+     "2430930": {
+      "hidden": true
+     }
+    },
+    "default": false,
+    "group": "World",
+    "help": "Players regain stamina while standing on a flyer.",
+    "label": "Stamina regen on flyers",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "AllowHitMarkers": {
+    "default": true,
+    "group": "Players",
+    "help": "Markers when ranged attacks hit.",
+    "label": "Hit markers",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "AllowRaidDinoFeeding": {
+    "default": false,
+    "group": "World",
+    "help": "Lets Titanosaurs be fed so they stay tamed.",
+    "label": "Permanent Titanosaur tames",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "AllowSharedConnections": {
+    "by_game": {
+     "2430930": {
+      "hidden": true
+     }
+    },
+    "default": false,
+    "group": "Players",
+    "help": "Family-shared copies can join.",
+    "label": "Allow Steam Family Sharing",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "AllowThirdPersonPlayer": {
+    "default": true,
+    "group": "Players",
+    "help": "Players can switch to the third-person camera.",
+    "label": "Allow third-person view",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "AlwaysAllowStructurePickup": {
+    "default": false,
+    "group": "World",
+    "help": "No time limit on picking structures back up.",
+    "label": "Always allow quick pick-up",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "AlwaysNotifyPlayerLeft": {
+    "by_game": {
+     "2430930": {
+      "hidden": true
+     }
+    },
+    "default": false,
+    "group": "Players",
+    "help": "Always tells players when someone leaves.",
+    "label": "Announce players leaving",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "AutoDestroyOldStructuresMultiplier": {
+    "default": 0.0,
+    "group": "World",
+    "help": "Needs -AutoDestroyStructures. 1 = after the normal claim time.",
+    "label": "Abandoned building clean-up time",
+    "min": 0,
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "AutoSavePeriodMinutes": {
+    "default": 15.0,
+    "group": "Saves",
+    "help": "0 saves constantly.",
+    "label": "Autosave every (minutes)",
+    "min": 0,
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "BanListURL": {
+    "group": "Other",
+    "help": "Global ban list fetched every 10 minutes; put it in double quotes. ARK: Survival Evolved needs http, not https.",
+    "label": "Ban list URL",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "text"
+   },
+   "ClampResourceHarvestDamage": {
+    "default": false,
+    "group": "World",
+    "help": "Limits tame harvest damage by the node's remaining health (can cut yields).",
+    "label": "Limit harvest damage",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "CustomDynamicConfigUrl": {
+    "group": "Other",
+    "help": "Link to a dynamicconfig.ini for live changes; needs -UseDynamicConfig. Must be http (not https).",
+    "label": "Dynamic config URL",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "text"
+   },
+   "DayCycleSpeedScale": {
+    "default": 1.0,
+    "group": "World",
+    "help": "Lower = longer days and nights. About 0.035 gives a real 24-hour cycle.",
+    "label": "Day/night cycle speed",
+    "min": 0,
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "DayTimeSpeedScale": {
+    "default": 1.0,
+    "group": "World",
+    "help": "Lower = longer days.",
+    "label": "Daytime speed",
+    "min": 0,
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "DestroyTamesOverTheSoftTameLimit": {
+    "default": false,
+    "games": [
+     "2430930"
+    ],
+    "group": "World",
+    "help": "Tames over the soft limit get a timer to be cryopodded before they are destroyed.",
+    "label": "Remove tames over the soft limit",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "DifficultyOffset": {
+    "default": 1.0,
+    "group": "World",
+    "help": "Difficulty level; with the setting below it sets wild creature levels.",
+    "label": "Difficulty",
+    "min": 0,
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "DinoCharacterFoodDrainMultiplier": {
+    "default": 1.0,
+    "group": "Rates",
+    "help": "Higher = creatures get hungry faster; also changes taming time.",
+    "label": "Creature hunger",
+    "min": 0,
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "DinoCharacterHealthRecoveryMultiplier": {
+    "default": 1.0,
+    "group": "Rates",
+    "help": "Higher = creatures heal faster.",
+    "label": "Creature health regen",
+    "min": 0,
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "DinoCharacterStaminaDrainMultiplier": {
+    "default": 1.0,
+    "group": "Rates",
+    "help": "Higher = creatures tire faster.",
+    "label": "Creature stamina use",
+    "min": 0,
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "DinoCountMultiplier": {
+    "default": 1.0,
+    "group": "World",
+    "help": "Higher = more wild creatures (more server load).",
+    "label": "Wild creature amount",
+    "min": 0,
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "DinoDamageMultiplier": {
+    "default": 1.0,
+    "group": "Rates",
+    "help": "Higher = wild creatures hit harder.",
+    "label": "Wild creature damage dealt",
+    "min": 0,
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "DinoResistanceMultiplier": {
+    "default": 1.0,
+    "group": "Rates",
+    "help": "Higher = wild creatures take more damage.",
+    "label": "Wild creature damage taken",
+    "min": 0,
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "DisableCryopodEnemyCheck": {
+    "default": false,
+    "games": [
+     "2430930"
+    ],
+    "group": "World",
+    "help": "Cryopods work while enemies are near.",
+    "label": "Cryopods near enemies",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "DisableCryopodFridgeRequirement": {
+    "default": false,
+    "games": [
+     "2430930"
+    ],
+    "group": "World",
+    "help": "Cryopods work away from a powered cryofridge.",
+    "label": "Cryopods without a fridge",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "DisableDinoDecayPvE": {
+    "default": false,
+    "group": "World",
+    "help": "Turns off tamed creature decay in PvE.",
+    "label": "No creature decay (PvE)",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "DisableImprintDinoBuff": {
+    "default": false,
+    "group": "World",
+    "help": "Turns off the damage/resistance bonus for the player who imprinted.",
+    "label": "No imprint rider bonus",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "DisablePvEGamma": {
+    "default": false,
+    "group": "Players",
+    "help": "Players cannot use the gamma console command in PvE.",
+    "label": "Block gamma command in PvE",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "DisableStructureDecayPvE": {
+    "default": false,
+    "group": "World",
+    "help": "Turns off structure decay.",
+    "label": "No building decay (PvE)",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "DisableWeatherFog": {
+    "default": false,
+    "group": "World",
+    "help": "Turns off fog.",
+    "label": "No fog",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "DontAlwaysNotifyPlayerJoined": {
+    "default": false,
+    "group": "Players",
+    "help": "No message when a player joins.",
+    "label": "Hide join messages",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "Duration": {
+    "default": 20,
+    "group": "Basics",
+    "help": "How long the message of the day stays on screen.",
+    "label": "Message shows for (seconds)",
+    "min": 0,
+    "section": "MessageOfTheDay",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "int"
+   },
+   "EnableCryoSicknessPVE": {
+    "by_game": {
+     "2430930": {
+      "hidden": true
+     }
+    },
+    "default": false,
+    "group": "World",
+    "help": "Cryopod cooldown when releasing a creature in PvE.",
+    "label": "Cryo sickness in PvE",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "EnableExtraStructurePreventionVolumes": {
+    "default": false,
+    "group": "World",
+    "help": "No building in some resource-rich areas.",
+    "label": "Block building in resource areas",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "EnablePvPGamma": {
+    "default": false,
+    "group": "Players",
+    "help": "Players can use the gamma console command in PvP.",
+    "label": "Allow gamma command in PvP",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "FastDecayUnsnappedCoreStructures": {
+    "by_game": {
+     "2430930": {
+      "hidden": true
+     }
+    },
+    "default": false,
+    "group": "World",
+    "help": "Unsnapped foundations and pillars decay after FastDecayInterval (Game.ini).",
+    "label": "Fast decay for lone pillars",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "ForceAllStructureLocking": {
+    "default": false,
+    "group": "World",
+    "help": "Structures are locked by default.",
+    "label": "Lock all structures",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "HarvestAmountMultiplier": {
+    "default": 1.0,
+    "group": "Rates",
+    "help": "Resources gained per hit.",
+    "label": "Harvest amount",
+    "min": 0,
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "HarvestHealthMultiplier": {
+    "default": 1.0,
+    "group": "Rates",
+    "help": "Higher = trees and rocks take more hits (more total yield).",
+    "label": "Resource node health",
+    "min": 0,
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "ItemStackSizeMultiplier": {
+    "default": 1.0,
+    "group": "Rates",
+    "help": "Multiplies stack sizes (items that stack to 1 are not changed).",
+    "label": "Stack size",
+    "min": 0,
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "KickIdlePlayersPeriod": {
+    "default": 3600.0,
+    "group": "Players",
+    "help": "Only used when -EnableIdlePlayerKick is on the command line.",
+    "label": "Idle kick after (seconds)",
+    "min": 0,
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "MaxPersonalTamedDinos": {
+    "default": 0,
+    "group": "World",
+    "help": "0 = no tribe limit.",
+    "label": "Max tamed creatures per tribe",
+    "min": 0,
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "int"
+   },
+   "MaxPlatformSaddleStructureLimit": {
+    "by_game": {
+     "2430930": {
+      "hidden": true
+     }
+    },
+    "default": 75,
+    "group": "World",
+    "help": "How many platform saddles and rafts can exist on the map.",
+    "label": "Max platform saddles/rafts",
+    "min": 0,
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "int"
+   },
+   "MaxPlayers": {
+    "default": 70,
+    "games": [
+     "376030"
+    ],
+    "group": "Basics",
+    "help": "How many players can be on at once. On ARK: Survival Ascended use -WinLiveMaxPlayers instead.",
+    "label": "Max players",
+    "min": 1,
+    "section": "/Script/Engine.GameSession",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "int"
+   },
+   "MaxTamedDinos": {
+    "default": 5000,
+    "group": "World",
+    "help": "Server-wide tame limit.",
+    "label": "Max tamed creatures (server)",
+    "min": 0,
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "int"
+   },
+   "MaxTamedDinos_SoftTameLimit": {
+    "default": 5000,
+    "games": [
+     "2430930"
+    ],
+    "group": "World",
+    "help": "Server-wide soft tame limit.",
+    "label": "Soft tame limit",
+    "min": 0,
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "int"
+   },
+   "MaxTamedDinos_SoftTameLimit_CountdownForDeletionDuration": {
+    "default": 604800,
+    "games": [
+     "2430930"
+    ],
+    "group": "World",
+    "help": "Time before an over-limit tame is destroyed.",
+    "label": "Soft limit countdown (seconds)",
+    "min": 0,
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "int"
+   },
+   "MaxTributeDinos": {
+    "default": 20,
+    "group": "Other",
+    "help": "Lower than default is ignored; very high values can corrupt cluster data.",
+    "label": "Uploaded creature slots",
+    "min": 20,
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "int"
+   },
+   "MaxTributeItems": {
+    "default": 50,
+    "group": "Other",
+    "help": "Lower than default is ignored; very high values can corrupt cluster data.",
+    "label": "Uploaded item slots",
+    "min": 50,
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "int"
+   },
+   "Message": {
+    "group": "Basics",
+    "help": "Shown to players when they join. Use \\n for a new line.",
+    "label": "Message of the day",
+    "section": "MessageOfTheDay",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "text"
+   },
+   "MinimumDinoReuploadInterval": {
+    "by_game": {
+     "2430930": {
+      "hidden": true
+     }
+    },
+    "default": 0.0,
+    "group": "Other",
+    "help": "Seconds before a creature can be uploaded again.",
+    "label": "Creature re-upload cooldown (s)",
+    "min": 0,
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "NightTimeSpeedScale": {
+    "default": 1.0,
+    "group": "World",
+    "help": "Lower = longer nights.",
+    "label": "Night speed",
+    "min": 0,
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "NonPermanentDiseases": {
+    "default": false,
+    "group": "World",
+    "help": "Permanent diseases are lost on respawn.",
+    "label": "Diseases end on respawn",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "OnlyAutoDestroyCoreStructures": {
+    "by_game": {
+     "2430930": {
+      "hidden": true
+     }
+    },
+    "default": false,
+    "group": "World",
+    "help": "Auto-destroy only removes core structures.",
+    "label": "Only clean up foundations",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "OverrideOfficialDifficulty": {
+    "default": 0.0,
+    "group": "World",
+    "help": "0 = off. 5 lets wild creatures reach level 150 like official servers.",
+    "label": "Override difficulty",
+    "min": 0,
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "OverrideStructurePlatformPrevention": {
+    "default": false,
+    "group": "World",
+    "help": "Turrets and spikes work on platform saddles.",
+    "label": "Turrets on platforms",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "OxygenSwimSpeedStatMultiplier": {
+    "default": 1.0,
+    "group": "Rates",
+    "help": "How much each oxygen level adds to swim speed.",
+    "label": "Swim speed from oxygen",
+    "min": 0,
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "PerPlatformMaxStructuresMultiplier": {
+    "default": 1.0,
+    "group": "World",
+    "help": "Higher = more structures on saddles and rafts.",
+    "label": "Structures per platform",
+    "min": 0,
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "PlatformSaddleBuildAreaBoundsMultiplier": {
+    "default": 1.0,
+    "group": "World",
+    "help": "Higher = build further from the platform.",
+    "label": "Platform build area",
+    "min": 0,
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "PlayerCharacterFoodDrainMultiplier": {
+    "default": 1.0,
+    "group": "Rates",
+    "help": "Higher = players get hungry faster.",
+    "label": "Player hunger",
+    "min": 0,
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "PlayerCharacterHealthRecoveryMultiplier": {
+    "default": 1.0,
+    "group": "Rates",
+    "help": "Higher = players heal faster.",
+    "label": "Player health regen",
+    "min": 0,
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "PlayerCharacterStaminaDrainMultiplier": {
+    "default": 1.0,
+    "group": "Rates",
+    "help": "Higher = players tire faster.",
+    "label": "Player stamina use",
+    "min": 0,
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "PlayerCharacterWaterDrainMultiplier": {
+    "default": 1.0,
+    "group": "Rates",
+    "help": "Higher = players get thirsty faster.",
+    "label": "Player thirst",
+    "min": 0,
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "PlayerDamageMultiplier": {
+    "default": 1.0,
+    "group": "Rates",
+    "help": "Higher = players hit harder.",
+    "label": "Player damage dealt",
+    "min": 0,
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "PlayerResistanceMultiplier": {
+    "default": 1.0,
+    "group": "Rates",
+    "help": "Higher = players take more damage (2 = double, 0.5 = half).",
+    "label": "Player damage taken",
+    "min": 0,
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "PreventDiseases": {
+    "default": false,
+    "group": "World",
+    "help": "Turns diseases (Swamp Fever) off.",
+    "label": "No diseases",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "PreventDownloadDinos": {
+    "default": false,
+    "group": "Other",
+    "help": "Creatures from other servers cannot be brought in.",
+    "label": "Block creature downloads",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "PreventDownloadItems": {
+    "default": false,
+    "group": "Other",
+    "help": "Items from other servers cannot be brought in.",
+    "label": "Block item downloads",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "PreventDownloadSurvivors": {
+    "default": false,
+    "group": "Other",
+    "help": "Survivors from other servers cannot be brought in.",
+    "label": "Block survivor downloads",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "PreventMateBoost": {
+    "default": false,
+    "group": "World",
+    "help": "Turns off the mate boost.",
+    "label": "No mate boost",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "PreventOfflinePvP": {
+    "default": false,
+    "group": "Players",
+    "help": "When a whole tribe is offline, its people, creatures and buildings cannot be damaged.",
+    "label": "Offline raid protection",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "PreventOfflinePvPInterval": {
+    "default": 0.0,
+    "group": "Players",
+    "help": "Seconds after the tribe logs off before protection starts.",
+    "label": "Offline protection delay (seconds)",
+    "min": 0,
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "PreventTribeAlliances": {
+    "default": false,
+    "group": "Players",
+    "help": "Tribes cannot form alliances.",
+    "label": "No alliances",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "PreventUploadDinos": {
+    "default": false,
+    "group": "Other",
+    "help": "Creatures cannot be uploaded from here.",
+    "label": "Block creature uploads",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "PreventUploadItems": {
+    "default": false,
+    "group": "Other",
+    "help": "Items cannot be uploaded from here.",
+    "label": "Block item uploads",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "PreventUploadSurvivors": {
+    "default": false,
+    "group": "Other",
+    "help": "Survivors cannot be uploaded from here.",
+    "label": "Block survivor uploads",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "ProximityChat": {
+    "default": false,
+    "group": "Players",
+    "help": "Only nearby players see chat messages.",
+    "label": "Proximity text chat",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "PvEAllowStructuresAtSupplyDrops": {
+    "default": false,
+    "group": "World",
+    "help": "Lets players build near supply drop points in PvE.",
+    "label": "Build near supply drops (PvE)",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "PvEDinoDecayPeriodMultiplier": {
+    "default": 1.0,
+    "group": "World",
+    "help": "Higher = tames take longer to decay.",
+    "label": "Creature decay time (PvE)",
+    "min": 0,
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "PvEStructureDecayPeriodMultiplier": {
+    "default": 1.0,
+    "group": "World",
+    "help": "2 = buildings take twice as long to decay. Works in PvP too.",
+    "label": "Building decay time",
+    "min": 0,
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "PvPDinoDecay": {
+    "default": false,
+    "group": "World",
+    "help": "Tames decay in PvP while offline raid protection is on.",
+    "label": "Creature decay in PvP",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "PvPStructureDecay": {
+    "by_game": {
+     "2430930": {
+      "hidden": true
+     }
+    },
+    "default": false,
+    "group": "World",
+    "help": "Structures decay in PvP while offline raid protection is on.",
+    "label": "Building decay in PvP",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "RCONEnabled": {
+    "default": false,
+    "group": "Network",
+    "help": "Remote admin tools; needs RCONPort and the admin password.",
+    "label": "Turn on RCON",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "RCONServerGameLogBuffer": {
+    "default": 600.0,
+    "group": "Logs",
+    "help": "How many game log lines RCON keeps.",
+    "label": "RCON log lines",
+    "min": 0,
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "RandomSupplyCratePoints": {
+    "default": false,
+    "group": "World",
+    "help": "Supply drops land in random places. Can make Ragnarok artifacts unreachable.",
+    "label": "Random supply drop spots",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "ResourcesRespawnPeriodMultiplier": {
+    "default": 1.0,
+    "group": "Rates",
+    "help": "Lower = resources grow back sooner.",
+    "label": "Resource respawn time",
+    "min": 0,
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "ServerAdminPassword": {
+    "group": "Basics",
+    "help": "Password for admin commands, also used for RCON.",
+    "label": "Admin password",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "password"
+   },
+   "ServerAutoForceRespawnWildDinosInterval": {
+    "by_game": {
+     "2430930": {
+      "hidden": true
+     }
+    },
+    "default": 0.0,
+    "group": "World",
+    "help": "Forces a wild creature respawn on restart after this time. 0 = off.",
+    "label": "Respawn wild creatures every (seconds)",
+    "min": 0,
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "ServerCrosshair": {
+    "default": true,
+    "group": "Players",
+    "help": "Shows the aiming crosshair.",
+    "label": "Show crosshair",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "ServerForceNoHUD": {
+    "default": false,
+    "group": "Players",
+    "help": "Turns the HUD off for non-tribe creatures.",
+    "label": "Hide HUD",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "ServerHardcore": {
+    "default": false,
+    "group": "Players",
+    "help": "Characters go back to level 1 when they die.",
+    "label": "Hardcore",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "ServerPassword": {
+    "group": "Basics",
+    "help": "Players must type this to join. Leave empty for an open server.",
+    "label": "Join password",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "password"
+   },
+   "SessionName": {
+    "default": "ARK #123456",
+    "group": "Basics",
+    "help": "Name shown in the server list. No quotes in the file.",
+    "label": "Server name",
+    "section": "SessionSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "text"
+   },
+   "ShowFloatingDamageText": {
+    "default": false,
+    "group": "Players",
+    "help": "Pop-up damage numbers when hitting things.",
+    "label": "Show damage numbers",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "ShowMapPlayerLocation": {
+    "default": true,
+    "group": "Players",
+    "help": "Players see where they are on their map.",
+    "label": "Show own position on map",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "SpectatorPassword": {
+    "by_game": {
+     "2430930": {
+      "hidden": true
+     }
+    },
+    "group": "Basics",
+    "help": "Lets non-admins spectate with requestspectator.",
+    "label": "Spectator password",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "password"
+   },
+   "StructureDamageMultiplier": {
+    "default": 1.0,
+    "group": "Rates",
+    "help": "Damage done by structures such as spike walls.",
+    "label": "Structure damage dealt",
+    "min": 0,
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "StructurePickupHoldDuration": {
+    "default": 0.5,
+    "group": "World",
+    "help": "0 = instant pick-up.",
+    "label": "Pick-up hold time (seconds)",
+    "min": 0,
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "StructurePickupTimeAfterPlacement": {
+    "default": 30.0,
+    "group": "World",
+    "help": "How long after placing a structure it can be picked up.",
+    "label": "Pick-up window (seconds)",
+    "min": 0,
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "StructureResistanceMultiplier": {
+    "default": 1.0,
+    "group": "Rates",
+    "help": "Higher = buildings take more damage.",
+    "label": "Structure damage taken",
+    "min": 0,
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "TamedDinoDamageMultiplier": {
+    "default": 1.0,
+    "group": "Rates",
+    "help": "Higher = tamed creatures hit harder.",
+    "label": "Tamed creature damage dealt",
+    "min": 0,
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "TamedDinoResistanceMultiplier": {
+    "default": 1.0,
+    "group": "Rates",
+    "help": "Higher = tamed creatures take more damage.",
+    "label": "Tamed creature damage taken",
+    "min": 0,
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "TamingSpeedMultiplier": {
+    "default": 1.0,
+    "group": "Rates",
+    "help": "Higher = faster taming.",
+    "label": "Taming speed",
+    "min": 0,
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "TheMaxStructuresInRange": {
+    "default": 10500,
+    "group": "World",
+    "help": "Most structures allowed within a fixed range.",
+    "label": "Max structures in an area",
+    "min": 0,
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "int"
+   },
+   "TribeNameChangeCooldown": {
+    "default": 15.0,
+    "group": "Players",
+    "help": "Minutes between tribe name changes.",
+    "label": "Tribe rename cooldown (minutes)",
+    "min": 0,
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "UseCharacterTracker": {
+    "by_game": {
+     "2430930": {
+      "hidden": true
+     }
+    },
+    "default": false,
+    "games": [
+     "2430930"
+    ],
+    "group": "Other",
+    "help": "Turns on character tracking. -disableCharacterTracker on the command line wins over this.",
+    "label": "Character tracking",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "UseExclusiveList": {
+    "by_game": {
+     "2430930": {
+      "hidden": true
+     },
+     "376030": {
+      "hidden": true
+     }
+    },
+    "default": false,
+    "group": "Players",
+    "help": "Same as -exclusivejoin.",
+    "label": "Whitelist only",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "UseOptimizedHarvestingHealth": {
+    "by_game": {
+     "2430930": {
+      "hidden": true
+     }
+    },
+    "default": false,
+    "group": "World",
+    "help": "Faster harvesting with high harvest rates, fewer rare items.",
+    "label": "Optimised harvesting",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "XPMultiplier": {
+    "default": 1.0,
+    "group": "Rates",
+    "help": "Experience for players, tribes and tames. 1 = normal.",
+    "label": "XP",
+    "min": 0,
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "float"
+   },
+   "globalVoiceChat": {
+    "default": false,
+    "group": "Players",
+    "help": "Everyone hears voice chat, not only nearby players.",
+    "label": "Global voice chat",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "noTributeDownloads": {
+    "default": false,
+    "group": "Other",
+    "help": "No survivors, items or creatures can be downloaded here.",
+    "label": "Block all downloads",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   },
+   "serverPVE": {
+    "default": false,
+    "group": "Players",
+    "help": "Turns off player-versus-player fighting.",
+    "label": "PvE only",
+    "section": "ServerSettings",
+    "source": "ark.wiki.gg Server configuration",
+    "type": "bool"
+   }
+  }
+ },
+ "games": [
+  "2430930",
+  "376030"
+ ]
+}

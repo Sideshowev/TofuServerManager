@@ -1,0 +1,4025 @@
+{
+ "launch": {
+  "896660": [
+   {
+    "name": "name",
+    "label": "Server name",
+    "help": "The name players see in the server list.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-name",
+     " "
+    ],
+    "group": "Basics"
+   },
+   {
+    "name": "world",
+    "label": "World name",
+    "help": "Loads the world with this name, or creates it if it does not exist yet.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-world",
+     " "
+    ],
+    "group": "World"
+   },
+   {
+    "name": "password",
+    "label": "Server password",
+    "help": "Players must type this password to join.",
+    "type": "password",
+    "where": [
+     "arg",
+     "-password",
+     " "
+    ],
+    "group": "Basics"
+   },
+   {
+    "name": "public",
+    "label": "Show in the server list",
+    "help": "Choose whether the server appears in the in-game server browser; hidden servers are joined by IP.",
+    "type": "select",
+    "where": [
+     "arg",
+     "-public",
+     " "
+    ],
+    "group": "Basics",
+    "default": "1",
+    "options": [
+     [
+      "",
+      "Not set"
+     ],
+     [
+      "1",
+      "Shown in the list"
+     ],
+     [
+      "0",
+      "Hidden (join by IP only)"
+     ]
+    ]
+   },
+   {
+    "name": "crossplay",
+    "label": "Allow crossplay",
+    "help": "Lets players on any platform (Xbox, Game Pass, Steam) join; without it only Steam players can join.",
+    "type": "bool",
+    "where": [
+     "flag",
+     "-crossplay"
+    ],
+    "group": "Network",
+    "default": false
+   },
+   {
+    "name": "instanceid",
+    "label": "Instance ID",
+    "help": "Give each server a different value if several share the same port and network card, so each gets its own crossplay ID.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-instanceid",
+     " "
+    ],
+    "group": "Network"
+   },
+   {
+    "name": "savedir",
+    "label": "Save folder",
+    "help": "Folder for worlds and the admin, ban and permitted lists, instead of the default under your user profile.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-savedir",
+     " "
+    ],
+    "group": "Saves"
+   },
+   {
+    "name": "saveinterval",
+    "label": "Save every (seconds)",
+    "help": "How often the world is saved, in seconds.",
+    "type": "int",
+    "where": [
+     "arg",
+     "-saveinterval",
+     " "
+    ],
+    "group": "Saves",
+    "default": 1800
+   },
+   {
+    "name": "backups",
+    "label": "Backups to keep",
+    "help": "How many automatic backups are kept; the first uses the short interval and the rest the long one.",
+    "type": "int",
+    "where": [
+     "arg",
+     "-backups",
+     " "
+    ],
+    "group": "Saves",
+    "default": 4
+   },
+   {
+    "name": "backupshort",
+    "label": "First backup interval (seconds)",
+    "help": "Seconds between the first automatic backups.",
+    "type": "int",
+    "where": [
+     "arg",
+     "-backupshort",
+     " "
+    ],
+    "group": "Saves",
+    "default": 7200
+   },
+   {
+    "name": "backuplong",
+    "label": "Later backup interval (seconds)",
+    "help": "Seconds between the later automatic backups.",
+    "type": "int",
+    "where": [
+     "arg",
+     "-backuplong",
+     " "
+    ],
+    "group": "Saves",
+    "default": 43200
+   },
+   {
+    "name": "logFile",
+    "label": "Log file",
+    "help": "Where the server writes its log file.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-logFile",
+     " "
+    ],
+    "group": "Logs"
+   },
+   {
+    "name": "preset",
+    "label": "Difficulty preset",
+    "help": "A ready-made set of world modifiers. Using a preset replaces any modifiers set before it.",
+    "type": "select",
+    "where": [
+     "arg",
+     "-preset",
+     " ",
+     "-modifier"
+    ],
+    "group": "World",
+    "options": [
+     [
+      "",
+      "Not set"
+     ],
+     [
+      "normal",
+      "Normal"
+     ],
+     [
+      "casual",
+      "Casual"
+     ],
+     [
+      "easy",
+      "Easy"
+     ],
+     [
+      "hard",
+      "Hard"
+     ],
+     [
+      "hardcore",
+      "Hardcore"
+     ],
+     [
+      "immersive",
+      "Immersive"
+     ],
+     [
+      "hammer",
+      "Hammer (building)"
+     ]
+    ]
+   },
+   {
+    "name": "modifier combat",
+    "label": "Combat difficulty",
+    "help": "How hard enemies hit and how tough they are. Leave unset for normal.",
+    "type": "select",
+    "where": [
+     "sub",
+     "-modifier",
+     "combat"
+    ],
+    "group": "World",
+    "options": [
+     [
+      "",
+      "Not set"
+     ],
+     [
+      "veryeasy",
+      "Very easy"
+     ],
+     [
+      "easy",
+      "Easy"
+     ],
+     [
+      "hard",
+      "Hard"
+     ],
+     [
+      "veryhard",
+      "Very hard"
+     ]
+    ]
+   },
+   {
+    "name": "modifier deathpenalty",
+    "label": "Death penalty",
+    "help": "What players lose when they die. Leave unset for normal.",
+    "type": "select",
+    "where": [
+     "sub",
+     "-modifier",
+     "deathpenalty"
+    ],
+    "group": "World",
+    "options": [
+     [
+      "",
+      "Not set"
+     ],
+     [
+      "casual",
+      "Casual"
+     ],
+     [
+      "veryeasy",
+      "Very easy"
+     ],
+     [
+      "easy",
+      "Easy"
+     ],
+     [
+      "hard",
+      "Hard"
+     ],
+     [
+      "hardcore",
+      "Hardcore"
+     ]
+    ]
+   },
+   {
+    "name": "modifier resources",
+    "label": "Resource amount",
+    "help": "How many resources drop. Leave unset for normal.",
+    "type": "select",
+    "where": [
+     "sub",
+     "-modifier",
+     "resources"
+    ],
+    "group": "Rates",
+    "options": [
+     [
+      "",
+      "Not set"
+     ],
+     [
+      "muchless",
+      "Much less"
+     ],
+     [
+      "less",
+      "Less"
+     ],
+     [
+      "more",
+      "More"
+     ],
+     [
+      "muchmore",
+      "Much more"
+     ],
+     [
+      "most",
+      "Most"
+     ]
+    ]
+   },
+   {
+    "name": "modifier raids",
+    "label": "Base raids",
+    "help": "How often enemies raid player bases. Leave unset for normal.",
+    "type": "select",
+    "where": [
+     "sub",
+     "-modifier",
+     "raids"
+    ],
+    "group": "World",
+    "options": [
+     [
+      "",
+      "Not set"
+     ],
+     [
+      "none",
+      "None"
+     ],
+     [
+      "muchless",
+      "Much less"
+     ],
+     [
+      "less",
+      "Less"
+     ],
+     [
+      "more",
+      "More"
+     ],
+     [
+      "muchmore",
+      "Much more"
+     ]
+    ]
+   },
+   {
+    "name": "modifier portals",
+    "label": "Portal rules",
+    "help": "Which items may be carried through portals. Leave unset for normal.",
+    "type": "select",
+    "where": [
+     "sub",
+     "-modifier",
+     "portals"
+    ],
+    "group": "World",
+    "options": [
+     [
+      "",
+      "Not set"
+     ],
+     [
+      "casual",
+      "Casual (all items)"
+     ],
+     [
+      "hard",
+      "Hard"
+     ],
+     [
+      "veryhard",
+      "Very hard (no portals)"
+     ]
+    ]
+   },
+   {
+    "name": "setkey nobuildcost",
+    "label": "Free building",
+    "help": "Building costs no materials.",
+    "type": "bool",
+    "where": [
+     "subflag",
+     "-setkey",
+     "nobuildcost"
+    ],
+    "group": "World",
+    "default": false
+   },
+   {
+    "name": "setkey playerevents",
+    "label": "Raids based on player progress",
+    "help": "Raids depend on each player's own progress instead of the world's.",
+    "type": "bool",
+    "where": [
+     "subflag",
+     "-setkey",
+     "playerevents"
+    ],
+    "group": "World",
+    "default": false
+   },
+   {
+    "name": "setkey passivemobs",
+    "label": "Passive enemies",
+    "help": "Enemies do not attack unless provoked.",
+    "type": "bool",
+    "where": [
+     "subflag",
+     "-setkey",
+     "passivemobs"
+    ],
+    "group": "World",
+    "default": false
+   },
+   {
+    "name": "setkey nomap",
+    "label": "No map",
+    "help": "Turns off the map and minimap.",
+    "type": "bool",
+    "where": [
+     "subflag",
+     "-setkey",
+     "nomap"
+    ],
+    "group": "World",
+    "default": false
+   }
+  ],
+  "2394010": [
+   {
+    "name": "players",
+    "label": "Max players",
+    "help": "Most players who can be on the server at once.",
+    "type": "int",
+    "where": [
+     "arg",
+     "-players",
+     "="
+    ],
+    "group": "Players"
+   },
+   {
+    "name": "publiclobby",
+    "label": "Community server (listed)",
+    "help": "Lists the server as a community server in the in-game browser.",
+    "type": "bool",
+    "where": [
+     "flag",
+     "-publiclobby"
+    ],
+    "group": "Basics",
+    "default": false
+   },
+   {
+    "name": "publicip",
+    "label": "Public IP address",
+    "help": "Your internet address for the community list; detected automatically if left out.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-publicip",
+     "="
+    ],
+    "group": "Network"
+   },
+   {
+    "name": "logformat",
+    "label": "Log format",
+    "help": "Write logs as plain text or as JSON.",
+    "type": "select",
+    "where": [
+     "arg",
+     "-logformat",
+     "="
+    ],
+    "group": "Logs",
+    "options": [
+     [
+      "",
+      "Not set"
+     ],
+     [
+      "text",
+      "Text"
+     ],
+     [
+      "json",
+      "JSON"
+     ]
+    ]
+   },
+   {
+    "name": "useperfthreads",
+    "label": "Use performance threads",
+    "help": "Multi-thread option. Pocketpair says leaving it off may run better on v1.0 and later.",
+    "type": "bool",
+    "where": [
+     "flag",
+     "-useperfthreads"
+    ],
+    "group": "Other",
+    "default": false
+   },
+   {
+    "name": "NoAsyncLoadingThread",
+    "label": "No async loading thread",
+    "help": "Part of the multi-thread option set; may be better left off on v1.0 and later.",
+    "type": "bool",
+    "where": [
+     "flag",
+     "-NoAsyncLoadingThread"
+    ],
+    "group": "Other",
+    "default": false
+   },
+   {
+    "name": "UseMultithreadForDS",
+    "label": "Multi-thread the server",
+    "help": "Part of the multi-thread option set; may be better left off on v1.0 and later.",
+    "type": "bool",
+    "where": [
+     "flag",
+     "-UseMultithreadForDS"
+    ],
+    "group": "Other",
+    "default": false
+   },
+   {
+    "name": "NumberOfWorkerThreadsServer",
+    "label": "Worker threads",
+    "help": "Number of worker threads; use together with the multi-thread options.",
+    "type": "int",
+    "where": [
+     "arg",
+     "-NumberOfWorkerThreadsServer",
+     "="
+    ],
+    "group": "Other"
+   },
+   {
+    "name": "enable-gamedata-api",
+    "label": "Enable game data API",
+    "help": "Turns on the game data API.",
+    "type": "bool",
+    "where": [
+     "flag",
+     "-enable-gamedata-api"
+    ],
+    "group": "Other",
+    "default": false
+   }
+  ],
+  "1829350": [
+   {
+    "name": "persistentDataPath",
+    "label": "Data folder",
+    "help": "Folder for this server's Settings and Saves subfolders; use a different one for each server.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-persistentDataPath",
+     " "
+    ],
+    "group": "Saves"
+   },
+   {
+    "name": "serverName",
+    "label": "Server name",
+    "help": "Name shown in the server list (overrides Name in the host settings file).",
+    "type": "text",
+    "where": [
+     "arg",
+     "-serverName",
+     " "
+    ],
+    "group": "Basics"
+   },
+   {
+    "name": "description",
+    "label": "Description",
+    "help": "Short text shown in the server list and in chat on join.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-description",
+     " "
+    ],
+    "group": "Basics"
+   },
+   {
+    "name": "password",
+    "label": "Join password",
+    "help": "Players must type this to join; leave out for none.",
+    "type": "password",
+    "where": [
+     "arg",
+     "-password",
+     " "
+    ],
+    "group": "Basics"
+   },
+   {
+    "name": "maxUsers",
+    "label": "Max players",
+    "help": "Most players online at once (128 is the technical limit).",
+    "type": "int",
+    "where": [
+     "arg",
+     "-maxUsers",
+     " "
+    ],
+    "group": "Players",
+    "max": 128
+   },
+   {
+    "name": "maxAdmins",
+    "label": "Admin slots when full",
+    "help": "How many admins may still join when the server is full.",
+    "type": "int",
+    "where": [
+     "arg",
+     "-maxAdmins",
+     " "
+    ],
+    "group": "Players"
+   },
+   {
+    "name": "saveName",
+    "label": "Save name",
+    "help": "Name of the save folder to load or create.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-saveName",
+     " "
+    ],
+    "group": "Saves"
+   },
+   {
+    "name": "preset",
+    "label": "Game settings preset",
+    "help": "Loads a ready-made game settings preset from VRisingServer_Data/StreamingAssets/GameSettingPresets.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-preset",
+     " "
+    ],
+    "group": "World"
+   },
+   {
+    "name": "difficultyPreset",
+    "label": "Difficulty preset",
+    "help": "Loads a difficulty preset.",
+    "type": "select",
+    "where": [
+     "arg",
+     "-difficultyPreset",
+     " "
+    ],
+    "group": "World",
+    "options": [
+     [
+      "",
+      "Not set"
+     ],
+     [
+      "Difficulty_Easy",
+      "Easy"
+     ],
+     [
+      "Difficulty_Normal",
+      "Normal"
+     ],
+     [
+      "Difficulty_Brutal",
+      "Brutal"
+     ]
+    ]
+   },
+   {
+    "name": "lan",
+    "label": "LAN mode",
+    "help": "Runs the server for a local network only.",
+    "type": "bool",
+    "where": [
+     "flag",
+     "-lan"
+    ],
+    "group": "Network",
+    "default": false
+   },
+   {
+    "name": "logFile",
+    "label": "Log file",
+    "help": "Where the server writes its log. Tofu couldn't confirm this one in the game's own docs.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-logFile",
+     " "
+    ],
+    "group": "Logs"
+   }
+  ],
+  "1690800": [
+   {
+    "name": "MaxPlayers",
+    "label": "Max players",
+    "help": "Most players at once; the game is tuned for 4 and more may hurt stability.",
+    "type": "int",
+    "where": [
+     "arg",
+     "-ini:Game:[/Script/Engine.GameSession]:MaxPlayers",
+     "="
+    ],
+    "group": "Players",
+    "max": 127,
+    "default": 4
+   },
+   {
+    "name": "DisablePacketRouting",
+    "label": "Disable packet router",
+    "help": "Turns off the packet router (it is turned off automatically with multihome).",
+    "type": "bool",
+    "where": [
+     "flag",
+     "-DisablePacketRouting"
+    ],
+    "group": "Network",
+    "default": false
+   },
+   {
+    "name": "DisableSeasonalEvents",
+    "label": "Disable seasonal events",
+    "help": "Turns off seasonal events such as FICSMAS.",
+    "type": "bool",
+    "where": [
+     "flag",
+     "-DisableSeasonalEvents"
+    ],
+    "group": "World",
+    "default": false
+   },
+   {
+    "name": "multihome",
+    "label": "Bind IP address",
+    "help": "Listen only on this network address. Tofu couldn't confirm this one in the game's own docs.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-multihome",
+     "="
+    ],
+    "group": "Network"
+   },
+   {
+    "name": "log",
+    "label": "Show log window",
+    "help": "Shows the server log in a window on Windows.",
+    "type": "bool",
+    "where": [
+     "flag",
+     "-log"
+    ],
+    "group": "Logs",
+    "default": false
+   },
+   {
+    "name": "unattended",
+    "label": "Unattended",
+    "help": "Stops pop-up dialogs from blocking the server.",
+    "type": "bool",
+    "where": [
+     "flag",
+     "-unattended"
+    ],
+    "group": "Other",
+    "default": false
+   },
+   {
+    "name": "NewConsole",
+    "label": "Use new console",
+    "help": "Uses the Satisfactory 1.0 Unreal console window.",
+    "type": "bool",
+    "where": [
+     "flag",
+     "-NewConsole"
+    ],
+    "group": "Logs",
+    "default": false
+   }
+  ],
+  "2465200": [
+   {
+    "name": "userdatapath",
+    "label": "Data folder",
+    "help": "Folder for dedicatedserver.cfg, ownerswhitelist.txt, saves and logs; use a different one per server. Tofu couldn't confirm this one in the game's own docs.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-userdatapath",
+     " "
+    ],
+    "group": "Saves"
+   },
+   {
+    "name": "verboseLogging",
+    "label": "Verbose logging",
+    "help": "Writes much more detail to the log. Tofu couldn't confirm this one in the game's own docs.",
+    "type": "bool",
+    "where": [
+     "flag",
+     "-verboseLogging"
+    ],
+    "group": "Logs",
+    "default": false
+   }
+  ],
+  "294420": [
+   {
+    "name": "configfile",
+    "label": "Settings file",
+    "help": "Which serverconfig.xml file the server reads; use a full path if it is not in the server folder.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-configfile",
+     "="
+    ],
+    "group": "Basics",
+    "default": "serverconfig.xml"
+   },
+   {
+    "name": "logfile",
+    "label": "Log file",
+    "help": "Where the server writes its log. Tofu couldn't confirm this one in the game's own docs.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-logfile",
+     " "
+    ],
+    "group": "Logs"
+   }
+  ],
+  "380870": [
+   {
+    "name": "servername",
+    "label": "Server name (config file name)",
+    "help": "Picks which settings files are used: Zomboid/Server/<name>.ini and the matching SandboxVars and spawn files.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-servername",
+     " "
+    ],
+    "group": "Basics",
+    "default": "servertest"
+   },
+   {
+    "name": "adminpassword",
+    "label": "Admin password",
+    "help": "Sets the admin password so the server does not stop to ask for it on first start.",
+    "type": "password",
+    "where": [
+     "arg",
+     "-adminpassword",
+     " "
+    ],
+    "group": "Basics"
+   },
+   {
+    "name": "cachedir",
+    "label": "Data folder",
+    "help": "Folder where the server keeps its Server settings, saves and logs instead of %USERPROFILE%\\Zomboid.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-cachedir",
+     "="
+    ],
+    "group": "Saves"
+   },
+   {
+    "name": "ip",
+    "label": "Network card IP",
+    "help": "Which local IP to use when the computer has more than one network card.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-ip",
+     " "
+    ],
+    "group": "Network"
+   },
+   {
+    "name": "steamvac",
+    "label": "Valve Anti-Cheat",
+    "help": "Turns VAC on or off; overrides SteamVAC in the .ini.",
+    "type": "select",
+    "where": [
+     "arg",
+     "-steamvac",
+     " "
+    ],
+    "group": "Network",
+    "options": [
+     [
+      "",
+      "Not set"
+     ],
+     [
+      "true",
+      "On"
+     ],
+     [
+      "false",
+      "Off"
+     ]
+    ]
+   },
+   {
+    "name": "modfolders",
+    "label": "Mod folders",
+    "help": "Where mods are loaded from, in order; any of workshop, steam, mods.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-modfolders",
+     " "
+    ],
+    "group": "Mods"
+   },
+   {
+    "name": "nosteam",
+    "label": "No Steam",
+    "help": "Runs the server without Steam (players must also use -nosteam).",
+    "type": "bool",
+    "where": [
+     "flag",
+     "-nosteam"
+    ],
+    "group": "Network"
+   },
+   {
+    "name": "debug",
+    "label": "Debug mode",
+    "help": "Starts the server in debug mode.",
+    "type": "bool",
+    "where": [
+     "flag",
+     "-debug"
+    ],
+    "group": "Logs"
+   }
+  ],
+  "258550": [
+   {
+    "name": "logfile",
+    "label": "Log file",
+    "help": "File the console output is written to.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-logfile",
+     " "
+    ],
+    "group": "Logs"
+   },
+   {
+    "name": "silent-crashes",
+    "label": "No crash pop-up",
+    "help": "Hides the crash dialog so the server can restart by itself.",
+    "type": "bool",
+    "where": [
+     "flag",
+     "-silent-crashes"
+    ],
+    "group": "Logs"
+   },
+   {
+    "name": "server.hostname",
+    "label": "Server name",
+    "help": "Name shown in the server list.",
+    "type": "text",
+    "where": [
+     "arg",
+     "+server.hostname",
+     " "
+    ],
+    "group": "Basics"
+   },
+   {
+    "name": "server.description",
+    "label": "Description",
+    "help": "Text shown in the connect window.",
+    "type": "text",
+    "where": [
+     "arg",
+     "+server.description",
+     " "
+    ],
+    "group": "Basics"
+   },
+   {
+    "name": "server.url",
+    "label": "Website link",
+    "help": "Your own website, shown to players.",
+    "type": "text",
+    "where": [
+     "arg",
+     "+server.url",
+     " "
+    ],
+    "group": "Basics"
+   },
+   {
+    "name": "server.headerimage",
+    "label": "Header picture URL",
+    "help": "Picture shown for the server.",
+    "type": "text",
+    "where": [
+     "arg",
+     "+server.headerimage",
+     " "
+    ],
+    "group": "Basics"
+   },
+   {
+    "name": "server.logoimage",
+    "label": "Logo picture URL",
+    "help": "Logo in the server browser and Rust+ app.",
+    "type": "text",
+    "where": [
+     "arg",
+     "+server.logoimage",
+     " "
+    ],
+    "group": "Basics"
+   },
+   {
+    "name": "server.tags",
+    "label": "Browser tags",
+    "help": "Comma-separated tags (no spaces), one per group: wipe (monthly/biweekly/weekly), difficulty (vanilla/hardcore/softcore), region (NA/SA/EU/WA/EA/OC/AF) and others.",
+    "type": "text",
+    "where": [
+     "arg",
+     "+server.tags",
+     " "
+    ],
+    "group": "Basics"
+   },
+   {
+    "name": "server.identity",
+    "label": "Server data folder",
+    "help": "Folder name under server\\ that holds this server's save and cfg files.",
+    "type": "text",
+    "where": [
+     "arg",
+     "+server.identity",
+     " "
+    ],
+    "group": "Saves"
+   },
+   {
+    "name": "server.maxplayers",
+    "label": "Max players",
+    "help": "How many players can be on at once.",
+    "type": "int",
+    "where": [
+     "arg",
+     "+server.maxplayers",
+     " "
+    ],
+    "group": "Players",
+    "default": 50
+   },
+   {
+    "name": "server.level",
+    "label": "Map type",
+    "help": "Built-in map to use; Procedural Map is the normal one.",
+    "type": "text",
+    "where": [
+     "arg",
+     "+server.level",
+     " "
+    ],
+    "group": "World",
+    "default": "Procedural Map"
+   },
+   {
+    "name": "server.seed",
+    "label": "Map seed",
+    "help": "Number that decides the map layout.",
+    "type": "int",
+    "where": [
+     "arg",
+     "+server.seed",
+     " "
+    ],
+    "group": "World",
+    "min": 0,
+    "max": 2147483647,
+    "default": 50000
+   },
+   {
+    "name": "server.worldsize",
+    "label": "Map size",
+    "help": "Size of the map; bigger needs more memory and disk.",
+    "type": "int",
+    "where": [
+     "arg",
+     "+server.worldsize",
+     " "
+    ],
+    "group": "World",
+    "min": 1000,
+    "max": 6000,
+    "default": 3000
+   },
+   {
+    "name": "server.levelurl",
+    "label": "Custom map download link",
+    "help": "Direct download link to a custom map; remove the seed and size options when used.",
+    "type": "text",
+    "where": [
+     "arg",
+     "+server.levelurl",
+     " "
+    ],
+    "group": "World"
+   },
+   {
+    "name": "server.gamemode",
+    "label": "Game mode",
+    "help": "Rule set; leave empty for normal survival.",
+    "type": "select",
+    "where": [
+     "arg",
+     "+server.gamemode",
+     " "
+    ],
+    "group": "World",
+    "options": [
+     [
+      "",
+      "Survival (normal)"
+     ],
+     [
+      "softcore",
+      "Softcore"
+     ],
+     [
+      "hardcore",
+      "Hardcore"
+     ],
+     [
+      "primitive",
+      "Primitive"
+     ],
+     [
+      "weapontest",
+      "Weapon test"
+     ]
+    ]
+   },
+   {
+    "name": "server.pve",
+    "label": "PvE mode",
+    "help": "Stops players from hurting each other.",
+    "type": "bool",
+    "where": [
+     "arg",
+     "+server.pve",
+     " "
+    ],
+    "group": "Players",
+    "default": false,
+    "on": "true",
+    "off": "false"
+   },
+   {
+    "name": "server.globalchat",
+    "label": "Global chat",
+    "help": "If off, players only see chat from people nearby.",
+    "type": "bool",
+    "where": [
+     "arg",
+     "+server.globalchat",
+     " "
+    ],
+    "group": "Players",
+    "default": true,
+    "on": "true",
+    "off": "false"
+   },
+   {
+    "name": "server.radiation",
+    "label": "Radiation",
+    "help": "Turns radiation on or off.",
+    "type": "bool",
+    "where": [
+     "arg",
+     "+server.radiation",
+     " "
+    ],
+    "group": "World",
+    "default": true,
+    "on": "true",
+    "off": "false"
+   },
+   {
+    "name": "server.stability",
+    "label": "Building stability",
+    "help": "If off, buildings never collapse however tall they are.",
+    "type": "bool",
+    "where": [
+     "arg",
+     "+server.stability",
+     " "
+    ],
+    "group": "World",
+    "default": true,
+    "on": "true",
+    "off": "false"
+   },
+   {
+    "name": "decay.scale",
+    "label": "Decay speed",
+    "help": "How fast buildings decay; 0.5 is half speed, 0 is off.",
+    "type": "float",
+    "where": [
+     "arg",
+     "+decay.scale",
+     " "
+    ],
+    "group": "Rates",
+    "min": 0,
+    "default": 1.0
+   },
+   {
+    "name": "server.saveinterval",
+    "label": "Save every (seconds)",
+    "help": "How often the world is saved.",
+    "type": "int",
+    "where": [
+     "arg",
+     "+server.saveinterval",
+     " "
+    ],
+    "group": "Saves",
+    "default": 600
+   },
+   {
+    "name": "server.tickrate",
+    "label": "Tick rate",
+    "help": "How often the server updates per second; above 30 is not recommended.",
+    "type": "int",
+    "where": [
+     "arg",
+     "+server.tickrate",
+     " "
+    ],
+    "group": "Network",
+    "max": 30,
+    "default": 10
+   },
+   {
+    "name": "server.secure",
+    "label": "Anti-cheat",
+    "help": "Turns Valve Anti-Cheat on.",
+    "type": "bool",
+    "where": [
+     "arg",
+     "+server.secure",
+     " "
+    ],
+    "group": "Network",
+    "default": true,
+    "on": "true",
+    "off": "false"
+   },
+   {
+    "name": "server.ip",
+    "label": "Listen IP",
+    "help": "Leave at 0.0.0.0 unless the computer has several IPs.",
+    "type": "text",
+    "where": [
+     "arg",
+     "+server.ip",
+     " "
+    ],
+    "group": "Network",
+    "default": "0.0.0.0"
+   },
+   {
+    "name": "rcon.password",
+    "label": "RCON password",
+    "help": "Password for remote admin tools; change it.",
+    "type": "password",
+    "where": [
+     "arg",
+     "+rcon.password",
+     " "
+    ],
+    "group": "Other"
+   },
+   {
+    "name": "rcon.web",
+    "label": "RCON type",
+    "help": "Web (websocket) RCON or the older Source RCON.",
+    "type": "select",
+    "where": [
+     "arg",
+     "+rcon.web",
+     " "
+    ],
+    "group": "Other",
+    "default": "1",
+    "options": [
+     [
+      "",
+      "Not set"
+     ],
+     [
+      "1",
+      "Web RCON"
+     ],
+     [
+      "0",
+      "Legacy Source RCON"
+     ]
+    ]
+   },
+   {
+    "name": "rcon.ip",
+    "label": "RCON listen IP",
+    "help": "IP that RCON listens on.",
+    "type": "text",
+    "where": [
+     "arg",
+     "+rcon.ip",
+     " "
+    ],
+    "group": "Other",
+    "default": "0.0.0.0"
+   }
+  ],
+  "443030": [
+   {
+    "name": "log",
+    "label": "Show log window",
+    "help": "Opens a console window with the server log.",
+    "type": "bool",
+    "where": [
+     "flag",
+     "-log"
+    ],
+    "group": "Logs",
+    "default": true
+   },
+   {
+    "name": "MaxPlayers",
+    "label": "Max players",
+    "help": "How many players can be on at once.",
+    "type": "int",
+    "where": [
+     "arg",
+     "-MaxPlayers",
+     "="
+    ],
+    "group": "Players",
+    "min": 1,
+    "max": 70
+   },
+   {
+    "name": "MULTIHOME",
+    "label": "Network card IP",
+    "help": "Which local IP to use when the computer has several.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-MULTIHOME",
+     "="
+    ],
+    "group": "Network"
+   }
+  ],
+  "223350": [
+   {
+    "name": "config",
+    "label": "Settings file",
+    "help": "Which server config file to use.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-config",
+     "="
+    ],
+    "group": "Basics",
+    "default": "serverDZ.cfg"
+   },
+   {
+    "name": "profiles",
+    "label": "Profiles/logs folder",
+    "help": "Folder for logs, crash dumps and BattlEye files.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-profiles",
+     "="
+    ],
+    "group": "Logs"
+   },
+   {
+    "name": "mission",
+    "label": "Mission folder",
+    "help": "Mission to load (normally set in serverDZ.cfg instead).",
+    "type": "text",
+    "where": [
+     "arg",
+     "-mission",
+     "="
+    ],
+    "group": "World"
+   },
+   {
+    "name": "mod",
+    "label": "Mods (players need too)",
+    "help": "Mod folders separated by semicolons; players must have these mods.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-mod",
+     "="
+    ],
+    "group": "Mods"
+   },
+   {
+    "name": "serverMod",
+    "label": "Server-only mods",
+    "help": "Mod folders that run only on the server, separated by semicolons.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-serverMod",
+     "="
+    ],
+    "group": "Mods"
+   },
+   {
+    "name": "doLogs",
+    "label": "Full logging",
+    "help": "Writes all log messages to the .RPT file.",
+    "type": "bool",
+    "where": [
+     "flag",
+     "-doLogs"
+    ],
+    "group": "Logs"
+   },
+   {
+    "name": "adminLog",
+    "label": "Admin log",
+    "help": "Writes the admin log (kills, hits, connections).",
+    "type": "bool",
+    "where": [
+     "flag",
+     "-adminLog"
+    ],
+    "group": "Logs"
+   },
+   {
+    "name": "netLog",
+    "label": "Network log",
+    "help": "Logs network traffic.",
+    "type": "bool",
+    "where": [
+     "flag",
+     "-netLog"
+    ],
+    "group": "Logs"
+   },
+   {
+    "name": "freezeCheck",
+    "label": "Stop on freeze",
+    "help": "Stops the server and writes a dump if it freezes for over 5 minutes.",
+    "type": "bool",
+    "where": [
+     "flag",
+     "-freezeCheck"
+    ],
+    "group": "Other"
+   },
+   {
+    "name": "filePatching",
+    "label": "File patching",
+    "help": "Lets the server load unpacked data (for modding).",
+    "type": "bool",
+    "where": [
+     "flag",
+     "-filePatching"
+    ],
+    "group": "Mods"
+   },
+   {
+    "name": "BEpath",
+    "label": "BattlEye folder",
+    "help": "Custom folder for BattlEye files.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-BEpath",
+     "="
+    ],
+    "group": "Other"
+   },
+   {
+    "name": "cpuCount",
+    "label": "CPU cores",
+    "help": "Logical CPU cores to use; must not exceed what the PC has.",
+    "type": "int",
+    "where": [
+     "arg",
+     "-cpuCount",
+     "="
+    ],
+    "group": "Other",
+    "min": 1
+   },
+   {
+    "name": "limitFPS",
+    "label": "Server FPS cap",
+    "help": "Caps server frame rate to save CPU.",
+    "type": "int",
+    "where": [
+     "arg",
+     "-limitFPS",
+     "="
+    ],
+    "group": "Other",
+    "max": 200
+   },
+   {
+    "name": "storage",
+    "label": "Storage folder",
+    "help": "Custom root folder for the world save (persistence).",
+    "type": "text",
+    "where": [
+     "arg",
+     "-storage",
+     "="
+    ],
+    "group": "Saves"
+   }
+  ],
+  "1110390": [
+   {
+    "name": "HostPlayerLimit",
+    "label": "Hard player cap",
+    "help": "Upper limit on players that Commands.dat cannot go above.",
+    "type": "int",
+    "where": [
+     "arg",
+     "-HostPlayerLimit",
+     "="
+    ],
+    "group": "Players"
+   },
+   {
+    "name": "NoWorkshopSubscriptions",
+    "label": "Skip workshop subscriptions",
+    "help": "Does not load Steam Workshop subscriptions; for troubleshooting.",
+    "type": "bool",
+    "where": [
+     "flag",
+     "-NoWorkshopSubscriptions"
+    ],
+    "group": "Mods"
+   },
+   {
+    "name": "OfflineOnly",
+    "label": "Offline only",
+    "help": "No internet requests; LAN uses cached workshop items.",
+    "type": "bool",
+    "where": [
+     "flag",
+     "-OfflineOnly"
+    ],
+    "group": "Network"
+   },
+   {
+    "name": "NetTransport",
+    "label": "Network system",
+    "help": "Which Steam networking system to use.",
+    "type": "select",
+    "where": [
+     "arg",
+     "-NetTransport",
+     "="
+    ],
+    "group": "Network",
+    "default": "SteamNetworkingSockets",
+    "options": [
+     [
+      "",
+      "Not set"
+     ],
+     [
+      "SteamNetworkingSockets",
+      "Steam Networking Sockets (default)"
+     ],
+     [
+      "SteamNetworking",
+      "Old Steam Networking"
+     ]
+    ]
+   },
+   {
+    "name": "NoDefaultLog",
+    "label": "No log file",
+    "help": "Does not create the default log file.",
+    "type": "bool",
+    "where": [
+     "flag",
+     "-NoDefaultLog"
+    ],
+    "group": "Logs"
+   },
+   {
+    "name": "LogGameplayConfig",
+    "label": "Log changed config",
+    "help": "Prints which gameplay options are changed from default.",
+    "type": "bool",
+    "where": [
+     "flag",
+     "-LogGameplayConfig"
+    ],
+    "group": "Logs"
+   },
+   {
+    "name": "NoLevelConfigOverrides",
+    "label": "Ignore map's settings",
+    "help": "Stops the map from overriding gameplay settings.",
+    "type": "bool",
+    "where": [
+     "flag",
+     "-NoLevelConfigOverrides"
+    ],
+    "group": "World"
+   },
+   {
+    "name": "UnredactedLogs",
+    "label": "Show IPs in logs",
+    "help": "Stops hiding player IPs in logs.",
+    "type": "bool",
+    "where": [
+     "flag",
+     "-UnredactedLogs"
+    ],
+    "group": "Logs"
+   }
+  ],
+  "3017310": [
+   {
+    "name": "SteamServerName",
+    "label": "Server name",
+    "help": "Name shown in the server list.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-SteamServerName",
+     "="
+    ],
+    "group": "Basics"
+   },
+   {
+    "name": "MaxPlayers",
+    "label": "Max players",
+    "help": "Most players allowed on the server at once.",
+    "type": "int",
+    "where": [
+     "arg",
+     "-MaxPlayers",
+     "="
+    ],
+    "group": "Players",
+    "default": 20
+   },
+   {
+    "name": "PSW",
+    "label": "Join password",
+    "help": "Players must type this password to join. Leave empty for an open server.",
+    "type": "password",
+    "where": [
+     "arg",
+     "-PSW",
+     "="
+    ],
+    "group": "Basics"
+   },
+   {
+    "name": "adminpsw",
+    "label": "Admin (GM) password",
+    "help": "Password used in game with 'gm key <password>' to get admin powers.",
+    "type": "password",
+    "where": [
+     "arg",
+     "-adminpsw",
+     "="
+    ],
+    "group": "Basics"
+   },
+   {
+    "name": "pvemode",
+    "label": "Game mode",
+    "help": "Choose PvE (players cannot hurt each other) or PvP.",
+    "type": "select",
+    "where": [
+     "choice",
+     [
+      "-pve",
+      "-pvp"
+     ]
+    ],
+    "group": "Basics",
+    "default": "pve",
+    "options": [
+     [
+      "",
+      "Not set"
+     ],
+     [
+      "pve",
+      "PvE"
+     ],
+     [
+      "pvp",
+      "PvP"
+     ]
+    ]
+   },
+   {
+    "name": "saving",
+    "label": "Save interval (seconds)",
+    "help": "How often game objects are written to the database.",
+    "type": "int",
+    "where": [
+     "arg",
+     "-saving",
+     "="
+    ],
+    "group": "Saves",
+    "default": 600
+   },
+   {
+    "name": "backup",
+    "label": "Database write interval (seconds)",
+    "help": "How often the game database is written to disk.",
+    "type": "int",
+    "where": [
+     "arg",
+     "-backup",
+     "="
+    ],
+    "group": "Saves",
+    "default": 900
+   },
+   {
+    "name": "initbackup",
+    "label": "Back up at start",
+    "help": "Makes a backup of the save every time the server starts.",
+    "type": "bool",
+    "where": [
+     "flag",
+     "-initbackup"
+    ],
+    "group": "Saves"
+   },
+   {
+    "name": "backupinterval",
+    "label": "Automatic backup interval (minutes)",
+    "help": "How often the world save is backed up automatically.",
+    "type": "int",
+    "where": [
+     "arg",
+     "-backupinterval",
+     "="
+    ],
+    "group": "Saves"
+   },
+   {
+    "name": "MULTIHOME",
+    "label": "Listen address",
+    "help": "Network address the server listens on; use 0.0.0.0 for all.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-MULTIHOME",
+     "="
+    ],
+    "group": "Network"
+   },
+   {
+    "name": "log",
+    "label": "Show console log",
+    "help": "Shows the server console output.",
+    "type": "bool",
+    "where": [
+     "flag",
+     "-log"
+    ],
+    "group": "Logs",
+    "default": true
+   }
+  ],
+  "2857200": [
+   {
+    "name": "SteamServerName",
+    "label": "Server name",
+    "help": "Name shown in the server browser.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-SteamServerName",
+     "="
+    ],
+    "group": "Basics"
+   },
+   {
+    "name": "MaxServerPlayers",
+    "label": "Max players",
+    "help": "Most players allowed. Over 6 shows joining players a warning.",
+    "type": "int",
+    "where": [
+     "arg",
+     "-MaxServerPlayers",
+     "="
+    ],
+    "group": "Players",
+    "min": 1,
+    "max": 24
+   },
+   {
+    "name": "ServerPassword",
+    "label": "Join password",
+    "help": "Players must type this to join.",
+    "type": "password",
+    "where": [
+     "arg",
+     "-ServerPassword",
+     "="
+    ],
+    "group": "Basics"
+   },
+   {
+    "name": "AdminPassword",
+    "label": "Admin password",
+    "help": "Players who type this in game become admins. Leave out to turn this off.",
+    "type": "password",
+    "where": [
+     "arg",
+     "-AdminPassword",
+     "="
+    ],
+    "group": "Basics"
+   },
+   {
+    "name": "WorldSaveName",
+    "label": "World save name",
+    "help": "Which world save folder to load or create.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-WorldSaveName",
+     "="
+    ],
+    "group": "World",
+    "default": "Cascade"
+   },
+   {
+    "name": "SandboxIniPath",
+    "label": "Sandbox settings file",
+    "help": "Use a different SandboxSettings.ini (path relative to the Saved folder).",
+    "type": "text",
+    "where": [
+     "arg",
+     "-SandboxIniPath",
+     "="
+    ],
+    "group": "Other"
+   },
+   {
+    "name": "AdminIniPath",
+    "label": "Admin list file",
+    "help": "Use a different Admin.ini (path relative to the Saved folder).",
+    "type": "text",
+    "where": [
+     "arg",
+     "-AdminIniPath",
+     "="
+    ],
+    "group": "Other"
+   },
+   {
+    "name": "PlatformLimited",
+    "label": "Limit to one platform",
+    "help": "Turns off crossplay so only one platform can join.",
+    "type": "select",
+    "where": [
+     "arg",
+     "-PlatformLimited",
+     "="
+    ],
+    "group": "Network",
+    "options": [
+     [
+      "",
+      "Not set"
+     ],
+     [
+      "PC",
+      "Steam only"
+     ],
+     [
+      "Playstation",
+      "PlayStation only"
+     ],
+     [
+      "Xbox",
+      "Xbox and Windows Store only"
+     ]
+    ]
+   },
+   {
+    "name": "LANOnly",
+    "label": "LAN only",
+    "help": "Shows the server only in the LAN browser (port 14001 must be open locally).",
+    "type": "bool",
+    "where": [
+     "flag",
+     "-LANOnly"
+    ],
+    "group": "Network"
+   },
+   {
+    "name": "MultiHome",
+    "label": "Bind to address",
+    "help": "IP address to bind to when the machine has several network adapters.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-MultiHome",
+     "="
+    ],
+    "group": "Network"
+   },
+   {
+    "name": "UseLocalIPs",
+    "label": "Also bind local IPs",
+    "help": "Also binds to local addresses. May stop internet players joining.",
+    "type": "bool",
+    "where": [
+     "flag",
+     "-UseLocalIPs"
+    ],
+    "group": "Network"
+   },
+   {
+    "name": "useperfthreads",
+    "label": "Use performance threads",
+    "help": "Makes the server use CPU performance threads. Recommended.",
+    "type": "bool",
+    "where": [
+     "flag",
+     "-useperfthreads"
+    ],
+    "group": "Other",
+    "default": true
+   },
+   {
+    "name": "NoAsyncLoadingThread",
+    "label": "No async loading thread",
+    "help": "Used in the official example launch line.",
+    "type": "bool",
+    "where": [
+     "flag",
+     "-NoAsyncLoadingThread"
+    ],
+    "group": "Other"
+   },
+   {
+    "name": "Mods",
+    "label": "Mods (mod.io IDs)",
+    "help": "mod.io mod IDs to run, separated by semicolons.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-Mods",
+     "="
+    ],
+    "group": "Mods"
+   },
+   {
+    "name": "ModioToken",
+    "label": "mod.io access token",
+    "help": "Your mod.io personal token; without it mods download again every start.",
+    "type": "password",
+    "where": [
+     "arg",
+     "-ModioToken",
+     "="
+    ],
+    "group": "Mods"
+   },
+   {
+    "name": "ModsDir",
+    "label": "Mod download folder",
+    "help": "Where mods are downloaded (needs a mod.io token).",
+    "type": "text",
+    "where": [
+     "arg",
+     "-ModsDir",
+     "="
+    ],
+    "group": "Mods",
+    "default": "AbioticFactor\\Saved\\mod.io"
+   },
+   {
+    "name": "ModInstallTimeout",
+    "label": "Mod download timeout (seconds)",
+    "help": "How long mod downloads may take before failing.",
+    "type": "int",
+    "where": [
+     "arg",
+     "-ModInstallTimeout",
+     "="
+    ],
+    "group": "Mods",
+    "default": 900
+   },
+   {
+    "name": "OverrideModWarnings",
+    "label": "Ignore mod warnings",
+    "help": "Starts even when mod warnings would stop it. Advanced.",
+    "type": "bool",
+    "where": [
+     "flag",
+     "-OverrideModWarnings"
+    ],
+    "group": "Mods"
+   },
+   {
+    "name": "SideloadMods",
+    "label": "Use mods already on disk",
+    "help": "Skips mod.io downloads and loads mods from disk (-Mods still needed).",
+    "type": "bool",
+    "where": [
+     "flag",
+     "-SideloadMods"
+    ],
+    "group": "Mods"
+   },
+   {
+    "name": "SideloadModsPath",
+    "label": "Sideloaded mods folder",
+    "help": "Folder used with -SideloadMods.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-SideloadModsPath",
+     "="
+    ],
+    "group": "Mods",
+    "default": "AbioticFactor\\Mods"
+   }
+  ],
+  "1963720": [
+   {
+    "name": "worldname",
+    "label": "World name",
+    "help": "Name players see for the world/server. Tofu couldn't confirm this one in the game's own docs.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-worldname",
+     " "
+    ],
+    "group": "Basics"
+   },
+   {
+    "name": "world",
+    "label": "World slot",
+    "help": "Which save slot to use; each number is a separate world. Tofu couldn't confirm this one in the game's own docs.",
+    "type": "int",
+    "where": [
+     "arg",
+     "-world",
+     " "
+    ],
+    "group": "World",
+    "min": 0,
+    "max": 29,
+    "default": 0
+   },
+   {
+    "name": "worldseed",
+    "label": "World seed",
+    "help": "Seed for a new world. Only used when the world is first made. Tofu couldn't confirm this one in the game's own docs.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-worldseed",
+     " "
+    ],
+    "group": "World"
+   },
+   {
+    "name": "worldmode",
+    "label": "Game mode",
+    "help": "Mode for the world. Switching to or from Creative later is not supported. Tofu couldn't confirm this one in the game's own docs.",
+    "type": "select",
+    "where": [
+     "arg",
+     "-worldmode",
+     " "
+    ],
+    "group": "World",
+    "default": "0",
+    "options": [
+     [
+      "",
+      "Not set"
+     ],
+     [
+      "0",
+      "Normal"
+     ],
+     [
+      "1",
+      "Hard"
+     ],
+     [
+      "2",
+      "Creative"
+     ],
+     [
+      "4",
+      "Casual"
+     ]
+    ]
+   },
+   {
+    "name": "maxplayers",
+    "label": "Max players",
+    "help": "Most players allowed at once. Tofu couldn't confirm this one in the game's own docs.",
+    "type": "int",
+    "where": [
+     "arg",
+     "-maxplayers",
+     " "
+    ],
+    "group": "Players",
+    "default": 8
+   },
+   {
+    "name": "gameid",
+    "label": "Game ID",
+    "help": "Fixed ID players type to join. 15-28 letters/digits; leave empty for a random one. Tofu couldn't confirm this one in the game's own docs.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-gameid",
+     " "
+    ],
+    "group": "Basics"
+   },
+   {
+    "name": "password",
+    "label": "Direct-connect password",
+    "help": "Password for direct IP connections (up to 28 characters). Random if not set. Tofu couldn't confirm this one in the game's own docs.",
+    "type": "password",
+    "where": [
+     "arg",
+     "-password",
+     " "
+    ],
+    "group": "Basics"
+   },
+   {
+    "name": "allowonlyplatform",
+    "label": "Limit to one store",
+    "help": "Only players from this store can direct-connect. Tofu couldn't confirm this one in the game's own docs.",
+    "type": "select",
+    "where": [
+     "arg",
+     "-allowonlyplatform",
+     " "
+    ],
+    "group": "Network",
+    "options": [
+     [
+      "",
+      "Not set"
+     ],
+     [
+      "Steam",
+      "Steam"
+     ],
+     [
+      "Epic",
+      "Epic"
+     ],
+     [
+      "Microsoft",
+      "Microsoft"
+     ],
+     [
+      "GOG",
+      "GOG"
+     ]
+    ]
+   },
+   {
+    "name": "ip",
+    "label": "Bind address",
+    "help": "Address to listen on for direct connections (only with -port). Tofu couldn't confirm this one in the game's own docs.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-ip",
+     " "
+    ],
+    "group": "Network"
+   },
+   {
+    "name": "datapath",
+    "label": "Data folder",
+    "help": "Folder for saves and ServerConfig.json. Tofu couldn't confirm this one in the game's own docs.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-datapath",
+     " "
+    ],
+    "group": "Saves"
+   },
+   {
+    "name": "season",
+    "label": "Force seasonal event",
+    "help": "Forces a seasonal event; 'None' turns events off. Default follows the date. Tofu couldn't confirm this one in the game's own docs.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-season",
+     " "
+    ],
+    "group": "World"
+   },
+   {
+    "name": "activatecontent",
+    "label": "Turn on optional content",
+    "help": "Turns on an optional content bundle. Cannot be undone. Tofu couldn't confirm this one in the game's own docs.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-activatecontent",
+     " "
+    ],
+    "group": "World"
+   },
+   {
+    "name": "logfile",
+    "label": "Log file",
+    "help": "Where the server writes its log. Tofu couldn't confirm this one in the game's own docs.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-logfile",
+     " "
+    ],
+    "group": "Logs"
+   }
+  ],
+  "2089300": [
+   {
+    "name": "SteamServerName",
+    "label": "Server name",
+    "help": "Name in the server browser (max 64 characters).",
+    "type": "text",
+    "where": [
+     "arg",
+     "-SteamServerName",
+     "="
+    ],
+    "group": "Basics"
+   },
+   {
+    "name": "UserDir",
+    "label": "Data folder",
+    "help": "Base folder for Saved and other generated files.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-UserDir",
+     "="
+    ],
+    "group": "Saves"
+   },
+   {
+    "name": "saveddirsuffix",
+    "label": "Saved folder suffix",
+    "help": "Adds a suffix to the Saved folder name (e.g. Saved_server2) to run several servers.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-saveddirsuffix",
+     "="
+    ],
+    "group": "Saves"
+   },
+   {
+    "name": "LOG",
+    "label": "Log file (relative)",
+    "help": "Log path relative to Saved/Logs.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-LOG",
+     "="
+    ],
+    "group": "Logs"
+   },
+   {
+    "name": "ABSLOG",
+    "label": "Log file (full path)",
+    "help": "Full path for the log file. Tofu couldn't confirm this one in the game's own docs.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-ABSLOG",
+     "="
+    ],
+    "group": "Logs"
+   },
+   {
+    "name": "Log_",
+    "label": "Show log window",
+    "help": "Opens a window with the server log.",
+    "type": "bool",
+    "where": [
+     "flag",
+     "-Log"
+    ],
+    "group": "Logs"
+   },
+   {
+    "name": "MULTIHOME",
+    "label": "Bind to address",
+    "help": "IP address to bind to.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-MULTIHOME",
+     "="
+    ],
+    "group": "Network"
+   },
+   {
+    "name": "ResumeProspect",
+    "label": "Resume last prospect",
+    "help": "Continues the last prospect when the server starts.",
+    "type": "bool",
+    "where": [
+     "flag",
+     "-ResumeProspect"
+    ],
+    "group": "World"
+   },
+   {
+    "name": "LoadProspect",
+    "label": "Load prospect",
+    "help": "Loads this saved prospect (from Saved/PlayerData/DedicatedServer/Prospects) at start.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-LoadProspect",
+     "="
+    ],
+    "group": "World"
+   },
+   {
+    "name": "CreateProspect",
+    "label": "Create prospect",
+    "help": "Creates and starts a prospect: type, difficulty 1-4, hardcore true/false, save name.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-CreateProspect",
+     "="
+    ],
+    "group": "World"
+   }
+  ],
+  "3792580": [
+   {
+    "name": "MaxPlayers",
+    "label": "Max players",
+    "help": "Most players at once. Overrides scum.MaxPlayers in the file. Tofu couldn't confirm this one in the game's own docs.",
+    "type": "int",
+    "where": [
+     "arg",
+     "-MaxPlayers",
+     "="
+    ],
+    "group": "Players",
+    "default": 64
+   },
+   {
+    "name": "nobattleye",
+    "label": "Turn off BattlEye",
+    "help": "Starts the server without BattlEye anti-cheat. Tofu couldn't confirm this one in the game's own docs.",
+    "type": "bool",
+    "where": [
+     "flag",
+     "-nobattleye"
+    ],
+    "group": "Other"
+   },
+   {
+    "name": "log",
+    "label": "Write log",
+    "help": "Turns on logging (log is SCUM/Saved/Logs/SCUM.log). Tofu couldn't confirm this one in the game's own docs.",
+    "type": "bool",
+    "where": [
+     "flag",
+     "-log"
+    ],
+    "group": "Logs"
+   }
+  ],
+  "412680": [
+   {
+    "name": "log",
+    "label": "Show log",
+    "help": "Shows the server log. Tofu couldn't confirm this one in the game's own docs.",
+    "type": "bool",
+    "where": [
+     "flag",
+     "-log"
+    ],
+    "group": "Logs"
+   }
+  ],
+  "105600": [
+   {
+    "name": "config",
+    "label": "Settings file",
+    "help": "Path to the serverconfig.txt file the server reads its settings from.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-config",
+     " "
+    ],
+    "group": "Basics"
+   },
+   {
+    "name": "world",
+    "label": "World file",
+    "help": "Loads this world file and starts the server straight away.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-world",
+     " "
+    ],
+    "group": "World"
+   },
+   {
+    "name": "autocreate",
+    "label": "Create a world of this size if missing",
+    "help": "If the world file given with -world does not exist, a new world of this size is made.",
+    "type": "select",
+    "where": [
+     "arg",
+     "-autocreate",
+     " "
+    ],
+    "group": "World",
+    "options": [
+     [
+      "",
+      "Not set"
+     ],
+     [
+      "1",
+      "Small"
+     ],
+     [
+      "2",
+      "Medium"
+     ],
+     [
+      "3",
+      "Large"
+     ]
+    ]
+   },
+   {
+    "name": "worldname",
+    "label": "New world name",
+    "help": "Name for a world made with -autocreate.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-worldname",
+     " "
+    ],
+    "group": "World"
+   },
+   {
+    "name": "seed",
+    "label": "New world seed",
+    "help": "Seed used when -autocreate makes a new world.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-seed",
+     " "
+    ],
+    "group": "World"
+   },
+   {
+    "name": "maxplayers",
+    "label": "Max players",
+    "help": "Most players allowed on the server at once. -players works too.",
+    "type": "int",
+    "where": [
+     "arg",
+     "-maxplayers",
+     " "
+    ],
+    "group": "Players",
+    "min": 1,
+    "max": 255
+   },
+   {
+    "name": "password",
+    "label": "Server password",
+    "help": "Players must type this to join. -pass works too.",
+    "type": "password",
+    "where": [
+     "arg",
+     "-password",
+     " "
+    ],
+    "group": "Players"
+   },
+   {
+    "name": "motd",
+    "label": "Message of the day",
+    "help": "Text shown to players when they join.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-motd",
+     " "
+    ],
+    "group": "Basics"
+   },
+   {
+    "name": "banlist",
+    "label": "Ban list file",
+    "help": "Where the list of banned players is kept.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-banlist",
+     " "
+    ],
+    "group": "Players",
+    "default": "banlist.txt"
+   },
+   {
+    "name": "secure",
+    "label": "Extra cheat protection",
+    "help": "Turns on extra anti-cheat checks.",
+    "type": "bool",
+    "where": [
+     "flag",
+     "-secure"
+    ],
+    "group": "Players"
+   },
+   {
+    "name": "noupnp",
+    "label": "Turn off automatic port opening (UPnP)",
+    "help": "Stops the server from asking the router to open its port automatically.",
+    "type": "bool",
+    "where": [
+     "flag",
+     "-noupnp"
+    ],
+    "group": "Network"
+   },
+   {
+    "name": "steam",
+    "label": "Use Steam",
+    "help": "Turns on Steam support so friends can join through Steam.",
+    "type": "bool",
+    "where": [
+     "flag",
+     "-steam"
+    ],
+    "group": "Network"
+   },
+   {
+    "name": "lobby",
+    "label": "Steam lobby type",
+    "help": "With Steam on, lets only Steam friends join, or makes the lobby private.",
+    "type": "select",
+    "where": [
+     "arg",
+     "-lobby",
+     " "
+    ],
+    "group": "Network",
+    "options": [
+     [
+      "",
+      "Not set"
+     ],
+     [
+      "friends",
+      "Friends only"
+     ],
+     [
+      "private",
+      "Private"
+     ]
+    ]
+   },
+   {
+    "name": "ip",
+    "label": "Listen IP address",
+    "help": "The network address the server listens on.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-ip",
+     " "
+    ],
+    "group": "Network"
+   },
+   {
+    "name": "forcepriority",
+    "label": "Process priority (overrides file)",
+    "help": "CPU priority for the server process; when used, the priority line in the settings file is ignored.",
+    "type": "select",
+    "where": [
+     "arg",
+     "-forcepriority",
+     " "
+    ],
+    "group": "Other",
+    "options": [
+     [
+      "",
+      "Not set"
+     ],
+     [
+      "0",
+      "Realtime"
+     ],
+     [
+      "1",
+      "High"
+     ],
+     [
+      "2",
+      "Above normal"
+     ],
+     [
+      "3",
+      "Normal"
+     ],
+     [
+      "4",
+      "Below normal"
+     ],
+     [
+      "5",
+      "Idle"
+     ]
+    ]
+   },
+   {
+    "name": "disableannouncementbox",
+    "label": "Silence Announcement Boxes",
+    "help": "Stops Announcement Boxes from posting their text when triggered by wire.",
+    "type": "bool",
+    "where": [
+     "flag",
+     "-disableannouncementbox"
+    ],
+    "group": "Other"
+   },
+   {
+    "name": "announcementboxrange",
+    "label": "Announcement Box range",
+    "help": "How far (in pixels) Announcement Box messages reach; -1 sends them to everyone.",
+    "type": "int",
+    "where": [
+     "arg",
+     "-announcementboxrange",
+     " "
+    ],
+    "group": "Other"
+   }
+  ],
+  "factorio": [
+   {
+    "name": "start-server",
+    "label": "Save to run",
+    "help": "Starts the server with this save file.",
+    "type": "text",
+    "where": [
+     "arg",
+     "--start-server",
+     " "
+    ],
+    "group": "Basics"
+   },
+   {
+    "name": "start-server-load-latest",
+    "label": "Run the newest save",
+    "help": "Starts the server with the most recent save instead of a named one.",
+    "type": "bool",
+    "where": [
+     "flag",
+     "--start-server-load-latest"
+    ],
+    "group": "Saves"
+   },
+   {
+    "name": "start-server-load-scenario",
+    "label": "Run a scenario",
+    "help": "Starts the server on a scenario (optionally inside a mod: mod/name) instead of a save.",
+    "type": "text",
+    "where": [
+     "arg",
+     "--start-server-load-scenario",
+     " "
+    ],
+    "group": "World"
+   },
+   {
+    "name": "map-gen-settings",
+    "label": "Map generation file",
+    "help": "Map generator settings (size, ores, etc.) used with --create or a scenario.",
+    "type": "text",
+    "where": [
+     "arg",
+     "--map-gen-settings",
+     " "
+    ],
+    "group": "World"
+   },
+   {
+    "name": "map-gen-seed",
+    "label": "Map seed",
+    "help": "Seed for map generation when creating a map.",
+    "type": "int",
+    "where": [
+     "arg",
+     "--map-gen-seed",
+     " "
+    ],
+    "group": "World"
+   },
+   {
+    "name": "map-settings",
+    "label": "Map settings file",
+    "help": "Pollution, biter expansion and evolution settings, used with --create or a scenario.",
+    "type": "text",
+    "where": [
+     "arg",
+     "--map-settings",
+     " "
+    ],
+    "group": "World"
+   },
+   {
+    "name": "preset",
+    "label": "Map preset",
+    "help": "Map generation preset to use when creating a map. Tofu couldn't confirm this one in the game's own docs.",
+    "type": "text",
+    "where": [
+     "arg",
+     "--preset",
+     " "
+    ],
+    "group": "World"
+   },
+   {
+    "name": "server-settings",
+    "label": "Server settings file",
+    "help": "Path to the server-settings.json file.",
+    "type": "text",
+    "where": [
+     "arg",
+     "--server-settings",
+     " "
+    ],
+    "group": "Basics"
+   },
+   {
+    "name": "use-server-whitelist",
+    "label": "Use the whitelist",
+    "help": "Only lets players on the whitelist join.",
+    "type": "bool",
+    "where": [
+     "arg",
+     "--use-server-whitelist",
+     " "
+    ],
+    "group": "Players",
+    "on": "true",
+    "off": "false"
+   },
+   {
+    "name": "server-whitelist",
+    "label": "Whitelist file",
+    "help": "Path to the whitelist file.",
+    "type": "text",
+    "where": [
+     "arg",
+     "--server-whitelist",
+     " "
+    ],
+    "group": "Players"
+   },
+   {
+    "name": "server-banlist",
+    "label": "Ban list file",
+    "help": "Path to the ban list file.",
+    "type": "text",
+    "where": [
+     "arg",
+     "--server-banlist",
+     " "
+    ],
+    "group": "Players"
+   },
+   {
+    "name": "server-adminlist",
+    "label": "Admin list file",
+    "help": "Path to the admin list file.",
+    "type": "text",
+    "where": [
+     "arg",
+     "--server-adminlist",
+     " "
+    ],
+    "group": "Players"
+   },
+   {
+    "name": "use-authserver-bans",
+    "label": "Use Factorio.com bans",
+    "help": "Blocks players banned on Factorio.com and reports bans there.",
+    "type": "bool",
+    "where": [
+     "flag",
+     "--use-authserver-bans"
+    ],
+    "group": "Players"
+   },
+   {
+    "name": "rcon-password",
+    "label": "Remote console password",
+    "help": "Password for remote console (RCON); RCON also needs --rcon-port.",
+    "type": "password",
+    "where": [
+     "arg",
+     "--rcon-password",
+     " "
+    ],
+    "group": "Network"
+   },
+   {
+    "name": "bind",
+    "label": "Listen IP address",
+    "help": "Network address (optionally with :port) the server listens on.",
+    "type": "text",
+    "where": [
+     "arg",
+     "--bind",
+     " "
+    ],
+    "group": "Network"
+   },
+   {
+    "name": "console-log",
+    "label": "Console log file",
+    "help": "Also writes a copy of the server log to this file.",
+    "type": "text",
+    "where": [
+     "arg",
+     "--console-log",
+     " "
+    ],
+    "group": "Logs"
+   },
+   {
+    "name": "mod-directory",
+    "label": "Mods folder",
+    "help": "Folder the server loads mods from.",
+    "type": "text",
+    "where": [
+     "arg",
+     "--mod-directory",
+     " "
+    ],
+    "group": "Mods"
+   },
+   {
+    "name": "server-id",
+    "label": "Server ID file",
+    "help": "Where the server's ID is stored or read from.",
+    "type": "text",
+    "where": [
+     "arg",
+     "--server-id",
+     " "
+    ],
+    "group": "Other"
+   },
+   {
+    "name": "config",
+    "label": "Game config file",
+    "help": "Use a different config.ini file.",
+    "type": "text",
+    "where": [
+     "arg",
+     "--config",
+     " "
+    ],
+    "group": "Other"
+   }
+  ],
+  "427520": [
+   {
+    "name": "start-server",
+    "label": "Save to run",
+    "help": "Starts the server with this save file.",
+    "type": "text",
+    "where": [
+     "arg",
+     "--start-server",
+     " "
+    ],
+    "group": "Basics"
+   },
+   {
+    "name": "start-server-load-latest",
+    "label": "Run the newest save",
+    "help": "Starts the server with the most recent save instead of a named one.",
+    "type": "bool",
+    "where": [
+     "flag",
+     "--start-server-load-latest"
+    ],
+    "group": "Saves"
+   },
+   {
+    "name": "start-server-load-scenario",
+    "label": "Run a scenario",
+    "help": "Starts the server on a scenario (optionally inside a mod: mod/name) instead of a save.",
+    "type": "text",
+    "where": [
+     "arg",
+     "--start-server-load-scenario",
+     " "
+    ],
+    "group": "World"
+   },
+   {
+    "name": "map-gen-settings",
+    "label": "Map generation file",
+    "help": "Map generator settings (size, ores, etc.) used with --create or a scenario.",
+    "type": "text",
+    "where": [
+     "arg",
+     "--map-gen-settings",
+     " "
+    ],
+    "group": "World"
+   },
+   {
+    "name": "map-gen-seed",
+    "label": "Map seed",
+    "help": "Seed for map generation when creating a map.",
+    "type": "int",
+    "where": [
+     "arg",
+     "--map-gen-seed",
+     " "
+    ],
+    "group": "World"
+   },
+   {
+    "name": "map-settings",
+    "label": "Map settings file",
+    "help": "Pollution, biter expansion and evolution settings, used with --create or a scenario.",
+    "type": "text",
+    "where": [
+     "arg",
+     "--map-settings",
+     " "
+    ],
+    "group": "World"
+   },
+   {
+    "name": "preset",
+    "label": "Map preset",
+    "help": "Map generation preset to use when creating a map. Tofu couldn't confirm this one in the game's own docs.",
+    "type": "text",
+    "where": [
+     "arg",
+     "--preset",
+     " "
+    ],
+    "group": "World"
+   },
+   {
+    "name": "server-settings",
+    "label": "Server settings file",
+    "help": "Path to the server-settings.json file.",
+    "type": "text",
+    "where": [
+     "arg",
+     "--server-settings",
+     " "
+    ],
+    "group": "Basics"
+   },
+   {
+    "name": "use-server-whitelist",
+    "label": "Use the whitelist",
+    "help": "Only lets players on the whitelist join.",
+    "type": "bool",
+    "where": [
+     "arg",
+     "--use-server-whitelist",
+     " "
+    ],
+    "group": "Players",
+    "on": "true",
+    "off": "false"
+   },
+   {
+    "name": "server-whitelist",
+    "label": "Whitelist file",
+    "help": "Path to the whitelist file.",
+    "type": "text",
+    "where": [
+     "arg",
+     "--server-whitelist",
+     " "
+    ],
+    "group": "Players"
+   },
+   {
+    "name": "server-banlist",
+    "label": "Ban list file",
+    "help": "Path to the ban list file.",
+    "type": "text",
+    "where": [
+     "arg",
+     "--server-banlist",
+     " "
+    ],
+    "group": "Players"
+   },
+   {
+    "name": "server-adminlist",
+    "label": "Admin list file",
+    "help": "Path to the admin list file.",
+    "type": "text",
+    "where": [
+     "arg",
+     "--server-adminlist",
+     " "
+    ],
+    "group": "Players"
+   },
+   {
+    "name": "use-authserver-bans",
+    "label": "Use Factorio.com bans",
+    "help": "Blocks players banned on Factorio.com and reports bans there.",
+    "type": "bool",
+    "where": [
+     "flag",
+     "--use-authserver-bans"
+    ],
+    "group": "Players"
+   },
+   {
+    "name": "rcon-password",
+    "label": "Remote console password",
+    "help": "Password for remote console (RCON); RCON also needs --rcon-port.",
+    "type": "password",
+    "where": [
+     "arg",
+     "--rcon-password",
+     " "
+    ],
+    "group": "Network"
+   },
+   {
+    "name": "bind",
+    "label": "Listen IP address",
+    "help": "Network address (optionally with :port) the server listens on.",
+    "type": "text",
+    "where": [
+     "arg",
+     "--bind",
+     " "
+    ],
+    "group": "Network"
+   },
+   {
+    "name": "console-log",
+    "label": "Console log file",
+    "help": "Also writes a copy of the server log to this file.",
+    "type": "text",
+    "where": [
+     "arg",
+     "--console-log",
+     " "
+    ],
+    "group": "Logs"
+   },
+   {
+    "name": "mod-directory",
+    "label": "Mods folder",
+    "help": "Folder the server loads mods from.",
+    "type": "text",
+    "where": [
+     "arg",
+     "--mod-directory",
+     " "
+    ],
+    "group": "Mods"
+   },
+   {
+    "name": "server-id",
+    "label": "Server ID file",
+    "help": "Where the server's ID is stored or read from.",
+    "type": "text",
+    "where": [
+     "arg",
+     "--server-id",
+     " "
+    ],
+    "group": "Other"
+   },
+   {
+    "name": "config",
+    "label": "Game config file",
+    "help": "Use a different config.ini file.",
+    "type": "text",
+    "where": [
+     "arg",
+     "--config",
+     " "
+    ],
+    "group": "Other"
+   }
+  ],
+  "343050": [
+   {
+    "name": "cluster",
+    "label": "Cluster folder",
+    "help": "Name of the cluster (world) folder to run.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-cluster",
+     " "
+    ],
+    "group": "Basics",
+    "default": "Cluster_1"
+   },
+   {
+    "name": "shard",
+    "label": "Shard folder",
+    "help": "Which shard to run inside the cluster (e.g. Master for the surface, Caves for the caves).",
+    "type": "text",
+    "where": [
+     "arg",
+     "-shard",
+     " "
+    ],
+    "group": "Basics",
+    "default": "Master"
+   },
+   {
+    "name": "conf_dir",
+    "label": "Config folder name",
+    "help": "Folder (one name, no slashes) under the storage root that holds clusters.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-conf_dir",
+     " "
+    ],
+    "group": "Saves",
+    "default": "DoNotStarveTogether"
+   },
+   {
+    "name": "persistent_storage_root",
+    "label": "Storage root folder",
+    "help": "Full path of the folder that holds the config folder.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-persistent_storage_root",
+     " "
+    ],
+    "group": "Saves",
+    "default": "%USERPROFILE%/Documents/Klei"
+   },
+   {
+    "name": "players",
+    "label": "Max players (overrides file)",
+    "help": "Most players at once; overrides max_players in cluster.ini.",
+    "type": "int",
+    "where": [
+     "arg",
+     "-players",
+     " "
+    ],
+    "group": "Players",
+    "min": 1,
+    "max": 64
+   },
+   {
+    "name": "tick",
+    "label": "Network update rate (overrides file)",
+    "help": "Updates sent per second; overrides tick_rate in cluster.ini. 15 is recommended.",
+    "type": "int",
+    "where": [
+     "arg",
+     "-tick",
+     " "
+    ],
+    "group": "Network",
+    "min": 15,
+    "max": 60,
+    "default": 15
+   },
+   {
+    "name": "bind_ip",
+    "label": "Listen IP address",
+    "help": "Address the server listens on for players.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-bind_ip",
+     " "
+    ],
+    "group": "Network"
+   },
+   {
+    "name": "console",
+    "label": "Allow console commands",
+    "help": "Lets you type Lua commands into the server window.",
+    "type": "bool",
+    "where": [
+     "flag",
+     "-console"
+    ],
+    "group": "Other"
+   },
+   {
+    "name": "lan",
+    "label": "LAN only (offline)",
+    "help": "Forces offline, local-network-only mode.",
+    "type": "bool",
+    "where": [
+     "flag",
+     "-lan"
+    ],
+    "group": "Network"
+   },
+   {
+    "name": "disabledatacollection",
+    "label": "Disable data collection",
+    "help": "Turns off data collection; the server can then only run offline.",
+    "type": "bool",
+    "where": [
+     "flag",
+     "-disabledatacollection"
+    ],
+    "group": "Other"
+   },
+   {
+    "name": "backup_logs",
+    "label": "Keep old logs",
+    "help": "Moves the previous logs into a backup folder on each start.",
+    "type": "bool",
+    "where": [
+     "flag",
+     "-backup_logs"
+    ],
+    "group": "Logs"
+   },
+   {
+    "name": "skip_update_server_mods",
+    "label": "Skip mod updates",
+    "help": "Starts without checking for mod updates.",
+    "type": "bool",
+    "where": [
+     "flag",
+     "-skip_update_server_mods"
+    ],
+    "group": "Mods"
+   },
+   {
+    "name": "ugc_directory",
+    "label": "Workshop mods folder",
+    "help": "Where new-style (V2) Workshop mods are stored.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-ugc_directory",
+     " "
+    ],
+    "group": "Mods"
+   }
+  ],
+  "minecraft": [
+   {
+    "name": "world",
+    "label": "World name (overrides file)",
+    "help": "World folder to load; overrides level-name.",
+    "type": "text",
+    "where": [
+     "arg",
+     "--world",
+     " "
+    ],
+    "group": "World"
+   },
+   {
+    "name": "universe",
+    "label": "Worlds folder",
+    "help": "Folder that the world name is relative to.",
+    "type": "text",
+    "where": [
+     "arg",
+     "--universe",
+     " "
+    ],
+    "group": "Saves"
+   },
+   {
+    "name": "forceUpgrade",
+    "label": "Upgrade world now",
+    "help": "Converts the whole world to the current version on start. Cannot be undone for older versions. Turn it off again after one start.",
+    "type": "bool",
+    "where": [
+     "flag",
+     "--forceUpgrade"
+    ],
+    "group": "World"
+   },
+   {
+    "name": "eraseCache",
+    "label": "Rebuild cached data",
+    "help": "Clears cached light and biome data so it is rebuilt. Turn it off again after one start.",
+    "type": "bool",
+    "where": [
+     "flag",
+     "--eraseCache"
+    ],
+    "group": "World"
+   },
+   {
+    "name": "recreateRegionFiles",
+    "label": "Rewrite region files",
+    "help": "Rewrites all chunks into fresh region files (also applies a changed compression setting). Turn it off again after one start.",
+    "type": "bool",
+    "where": [
+     "flag",
+     "--recreateRegionFiles"
+    ],
+    "group": "World"
+   },
+   {
+    "name": "bonusChest",
+    "label": "Bonus chest",
+    "help": "Adds a bonus chest when a new world is made.",
+    "type": "bool",
+    "where": [
+     "flag",
+     "--bonusChest"
+    ],
+    "group": "World"
+   },
+   {
+    "name": "safeMode",
+    "label": "Safe mode",
+    "help": "Loads only the vanilla data pack.",
+    "type": "bool",
+    "where": [
+     "flag",
+     "--safeMode"
+    ],
+    "group": "Mods"
+   },
+   {
+    "name": "serverId",
+    "label": "Server ID",
+    "help": "Name shown in crash reports.",
+    "type": "text",
+    "where": [
+     "arg",
+     "--serverId",
+     " "
+    ],
+    "group": "Other"
+   },
+   {
+    "name": "pidFile",
+    "label": "PID file",
+    "help": "Writes the server process ID to this file while running.",
+    "type": "text",
+    "where": [
+     "arg",
+     "--pidFile",
+     " "
+    ],
+    "group": "Other"
+   },
+   {
+    "name": "jfrProfile",
+    "label": "Performance recording",
+    "help": "Starts Java Flight Recorder profiling and saves a recording file.",
+    "type": "bool",
+    "where": [
+     "flag",
+     "--jfrProfile"
+    ],
+    "group": "Logs"
+   }
+  ],
+  "1169370": [
+   {
+    "name": "nogui",
+    "label": "No server window",
+    "help": "Runs the server in the console instead of opening its window.",
+    "type": "bool",
+    "where": [
+     "flag",
+     "-nogui"
+    ],
+    "group": "Basics"
+   },
+   {
+    "name": "world",
+    "label": "World to load",
+    "help": "World to load instead of asking which one.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-world",
+     " "
+    ],
+    "group": "World"
+   },
+   {
+    "name": "slots",
+    "label": "Player slots",
+    "help": "Most players at once.",
+    "type": "int",
+    "where": [
+     "arg",
+     "-slots",
+     " "
+    ],
+    "group": "Players"
+   },
+   {
+    "name": "owner",
+    "label": "Owner name",
+    "help": "Anyone joining with this name gets owner permissions.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-owner",
+     " "
+    ],
+    "group": "Players"
+   },
+   {
+    "name": "motd",
+    "label": "Message of the day",
+    "help": "Shown to players on join. Use \\n for a new line.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-motd",
+     " "
+    ],
+    "group": "Basics"
+   },
+   {
+    "name": "password",
+    "label": "Server password",
+    "help": "Players must type this to join. Blank for none.",
+    "type": "password",
+    "where": [
+     "arg",
+     "-password",
+     " "
+    ],
+    "group": "Players"
+   },
+   {
+    "name": "pausewhenempty",
+    "label": "Pause when empty",
+    "help": "Pauses the world when nobody is on.",
+    "type": "select",
+    "where": [
+     "arg",
+     "-pausewhenempty",
+     " "
+    ],
+    "group": "Basics",
+    "default": "0",
+    "options": [
+     [
+      "",
+      "Not set"
+     ],
+     [
+      "1",
+      "On"
+     ],
+     [
+      "0",
+      "Off"
+     ]
+    ]
+   },
+   {
+    "name": "giveclientspower",
+    "label": "Trust players' games",
+    "help": "On: smoother for players but no server checks (less anti-cheat). Off: server checks player actions.",
+    "type": "select",
+    "where": [
+     "arg",
+     "-giveclientspower",
+     " "
+    ],
+    "group": "Players",
+    "default": "0",
+    "options": [
+     [
+      "",
+      "Not set"
+     ],
+     [
+      "1",
+      "On"
+     ],
+     [
+      "0",
+      "Off"
+     ]
+    ]
+   },
+   {
+    "name": "logging",
+    "label": "Write log files",
+    "help": "Makes a log file for each session.",
+    "type": "select",
+    "where": [
+     "arg",
+     "-logging",
+     " "
+    ],
+    "group": "Logs",
+    "default": "1",
+    "options": [
+     [
+      "",
+      "Not set"
+     ],
+     [
+      "1",
+      "On"
+     ],
+     [
+      "0",
+      "Off"
+     ]
+    ]
+   },
+   {
+    "name": "logs",
+    "label": "Logs folder",
+    "help": "Where log files go when logging is on.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-logs",
+     " "
+    ],
+    "group": "Logs"
+   },
+   {
+    "name": "zipsaves",
+    "label": "Compress saves",
+    "help": "Saves worlds as compressed zip files.",
+    "type": "select",
+    "where": [
+     "arg",
+     "-zipsaves",
+     " "
+    ],
+    "group": "Saves",
+    "default": "1",
+    "options": [
+     [
+      "",
+      "Not set"
+     ],
+     [
+      "1",
+      "On"
+     ],
+     [
+      "0",
+      "Off"
+     ]
+    ]
+   },
+   {
+    "name": "language",
+    "label": "Server language",
+    "help": "Language for the server's occasional log messages.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-language",
+     " "
+    ],
+    "group": "Other"
+   },
+   {
+    "name": "settings",
+    "label": "Settings file",
+    "help": "Settings file to load server settings from.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-settings",
+     " "
+    ],
+    "group": "Basics"
+   },
+   {
+    "name": "ip",
+    "label": "Listen IP address",
+    "help": "Binds the server to this address.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-ip",
+     " "
+    ],
+    "group": "Network"
+   },
+   {
+    "name": "datadir",
+    "label": "Data folder",
+    "help": "Where saves, cache and logs are stored (default: Necesse folder in AppData).",
+    "type": "text",
+    "where": [
+     "arg",
+     "-datadir",
+     " "
+    ],
+    "group": "Saves"
+   },
+   {
+    "name": "localdir",
+    "label": "Keep data in server folder",
+    "help": "Stores saves, cache and logs in the folder the server is started from.",
+    "type": "bool",
+    "where": [
+     "flag",
+     "-localdir"
+    ],
+    "group": "Saves"
+   },
+   {
+    "name": "ignoreseasons",
+    "label": "No seasonal content",
+    "help": "Turns off seasonal items and events (e.g. Christmas).",
+    "type": "bool",
+    "where": [
+     "flag",
+     "-ignoreseasons"
+    ],
+    "group": "World"
+   }
+  ],
+  "1874900": [
+   {
+    "name": "config",
+    "label": "Server config file",
+    "help": "Path to the server's config.json.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-config",
+     " "
+    ],
+    "group": "Basics"
+   },
+   {
+    "name": "profile",
+    "label": "Profile folder",
+    "help": "Folder for saves, logs and downloaded data (name or full path).",
+    "type": "text",
+    "where": [
+     "arg",
+     "-profile",
+     " "
+    ],
+    "group": "Saves"
+   },
+   {
+    "name": "maxFPS",
+    "label": "Max server FPS",
+    "help": "Caps server frame rate to save CPU.",
+    "type": "int",
+    "where": [
+     "arg",
+     "-maxFPS",
+     " "
+    ],
+    "group": "Other"
+   },
+   {
+    "name": "logsDir",
+    "label": "Logs folder",
+    "help": "Where logs go; a name is inside the profile folder.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-logsDir",
+     " "
+    ],
+    "group": "Logs"
+   },
+   {
+    "name": "logLevel",
+    "label": "Log detail",
+    "help": "Lowest severity written to the log.",
+    "type": "select",
+    "where": [
+     "arg",
+     "-logLevel",
+     " "
+    ],
+    "group": "Logs",
+    "options": [
+     [
+      "",
+      "Not set"
+     ],
+     [
+      "normal",
+      "Normal"
+     ],
+     [
+      "warning",
+      "Warnings"
+     ],
+     [
+      "error",
+      "Errors"
+     ],
+     [
+      "fatal",
+      "Fatal only"
+     ]
+    ]
+   },
+   {
+    "name": "logStats",
+    "label": "Log performance every (ms)",
+    "help": "Writes performance stats to the log at this interval.",
+    "type": "int",
+    "where": [
+     "arg",
+     "-logStats",
+     " "
+    ],
+    "group": "Logs"
+   },
+   {
+    "name": "keepNumOfLogs",
+    "label": "Log sets to keep",
+    "help": "How many old log sets to keep.",
+    "type": "int",
+    "where": [
+     "arg",
+     "-keepNumOfLogs",
+     " "
+    ],
+    "group": "Logs",
+    "default": 10
+   },
+   {
+    "name": "addonDownloadDir",
+    "label": "Mod download folder",
+    "help": "Where Workshop mods are downloaded.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-addonDownloadDir",
+     " "
+    ],
+    "group": "Mods"
+   },
+   {
+    "name": "addonsDir",
+    "label": "Extra mod folders",
+    "help": "Extra folders (comma-separated) to look for mods in.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-addonsDir",
+     " "
+    ],
+    "group": "Mods"
+   },
+   {
+    "name": "AILimit",
+    "label": "Max AI units",
+    "help": "No more AI spawn once this many exist; overrides operating.aiLimit.",
+    "type": "int",
+    "where": [
+     "arg",
+     "-AILimit",
+     " "
+    ],
+    "group": "World"
+   },
+   {
+    "name": "autoreload",
+    "label": "Restart scenario after end (seconds)",
+    "help": "Reloads the scenario this many seconds after a game ends, without restarting the server.",
+    "type": "int",
+    "where": [
+     "arg",
+     "-autoreload",
+     " "
+    ],
+    "group": "World"
+   },
+   {
+    "name": "loadSessionSave",
+    "label": "Load session save",
+    "help": "Loads a saved session; leave the name blank for the latest.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-loadSessionSave",
+     " "
+    ],
+    "group": "Saves"
+   },
+   {
+    "name": "backendLocalStorage",
+    "label": "Save locally",
+    "help": "Stores player and session saves as local files in the profile folder.",
+    "type": "bool",
+    "where": [
+     "flag",
+     "-backendLocalStorage"
+    ],
+    "group": "Saves"
+   },
+   {
+    "name": "disableCrashReporter",
+    "label": "No crash reports",
+    "help": "Stops crash reports being sent.",
+    "type": "bool",
+    "where": [
+     "flag",
+     "-disableCrashReporter"
+    ],
+    "group": "Other"
+   },
+   {
+    "name": "nds",
+    "label": "Network simulation range",
+    "help": "How many cells around players are simulated for the network; 0 turns it off.",
+    "type": "int",
+    "where": [
+     "arg",
+     "-nds",
+     " "
+    ],
+    "group": "Network",
+    "default": 2
+   },
+   {
+    "name": "nwkResolution",
+    "label": "Network cell size (m)",
+    "help": "Smaller reduces pop-in but shortens network view range.",
+    "type": "int",
+    "where": [
+     "arg",
+     "-nwkResolution",
+     " "
+    ],
+    "group": "Network",
+    "min": 100,
+    "max": 1000
+   },
+   {
+    "name": "staggeringBudget",
+    "label": "Static cells per tick",
+    "help": "Lower reduces server load but slows streaming.",
+    "type": "int",
+    "where": [
+     "arg",
+     "-staggeringBudget",
+     " "
+    ],
+    "group": "Network",
+    "min": 1,
+    "max": 10201
+   },
+   {
+    "name": "streamingBudget",
+    "label": "Streaming budget",
+    "help": "Lower reduces load but slows entity streaming.",
+    "type": "int",
+    "where": [
+     "arg",
+     "-streamingBudget",
+     " "
+    ],
+    "group": "Network",
+    "min": 100
+   },
+   {
+    "name": "streamsDelta",
+    "label": "New streams per client",
+    "help": "Limits streams opened per client when it lags behind.",
+    "type": "int",
+    "where": [
+     "arg",
+     "-streamsDelta",
+     " "
+    ],
+    "group": "Network",
+    "min": 1,
+    "max": 1000,
+    "default": 100
+   },
+   {
+    "name": "rpl-timeout-ms",
+    "label": "Client timeout (ms)",
+    "help": "Drops a client after this long without contact.",
+    "type": "int",
+    "where": [
+     "arg",
+     "-rpl-timeout-ms",
+     " "
+    ],
+    "group": "Network"
+   },
+   {
+    "name": "bindIP",
+    "label": "Listen IP (overrides file)",
+    "help": "Overrides bindAddress in config.json.",
+    "type": "text",
+    "where": [
+     "arg",
+     "-bindIP",
+     " "
+    ],
+    "group": "Network"
+   }
+  ]
+ }
+}

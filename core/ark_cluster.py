@@ -35,6 +35,7 @@ import time
 from typing import Callable, Dict, List, Optional
 
 from core import ark_ini
+from core import safe_write
 
 ARK_IDS = ("2430930", "376030")
 RULES = [
@@ -69,6 +70,9 @@ RULES = [
      "How long uploaded items wait to be downloaded before ARK deletes them.", "Transfers"),
     ("TributeDinoExpirationSeconds", "Uploaded creatures kept for (seconds)", "int", "", "Transfers"),
     ("TributeCharacterExpirationSeconds", "Uploaded survivors kept for (seconds)", "int", "", "Transfers"),
+    ("ItemStackSizeMultiplier", "Stack size multiplier", "float",
+     "Every item stacks this many times higher (1.0 = normal). Items set on the Stacks page with "
+     "'ignore the multiplier' keep their own size.", "Items"),
     ("CrossARKAllowForeignDinoDownloads", "Allow creatures from other maps' DLC", "bool",
      "Lets map-specific creatures (e.g. from Aberration) be downloaded on other maps.", "Transfers"),
 ]
@@ -142,6 +146,57 @@ def set_flag(args: str, name: str, value: Optional[str]) -> str:
     return args
 
 
+# ARK reads ?Key=Value on the map in the launch options before GameUserSettings.ini, so a
+# setting that's on the launch line has to be read from and saved to the launch line - a
+# change written only to the file would do nothing.
+LAUNCH_FLAGS = {"MaxPlayers": "WinLiveMaxPlayers"}     # ASA takes its player limit as a -flag
+
+
+def url_opt(args: str, key: str) -> Optional[str]:
+    """?Key=Value from the map part of the launch options (None when it isn't there)."""
+    head = (args or "").strip().split(" ", 1)[0]
+    if not head or head.startswith("-"):
+        return None
+    m = re.search(r"\?%s=([^?\s]*)" % re.escape(key), head, re.I)
+    return m.group(1).strip('"') if m else None
+
+
+def set_url_opt(args: str, key: str, value: Optional[str]) -> str:
+    """Change ?Key=Value on the map (value None takes it off). Only changes a key that's there."""
+    parts = (args or "").strip().split(" ", 1)
+    head, rest = parts[0], (parts[1] if len(parts) > 1 else "")
+    rx = re.compile(r"\?%s=[^?\s]*" % re.escape(key), re.I)
+    if not rx.search(head):
+        return args
+    head = rx.sub(lambda m: "" if value is None else "?%s=%s" % (key, value), head, count=1)
+    from server_manager import _admin_pw_last
+    head = _admin_pw_last(head)
+    return (head + (" " + rest if rest else "")).strip()
+
+
+def launch_value(srv: dict, key: str) -> Optional[str]:
+    """The value of a rule set in this map's launch options, or None when the file decides."""
+    args = srv.get("launchArgs") or ""
+    v = url_opt(args, key)
+    if v is None and key in LAUNCH_FLAGS:
+        v = flag(args, LAUNCH_FLAGS[key])
+    return v
+
+
+def _set_launch_value(srv: dict, key: str, value: Optional[str]) -> bool:
+    """Write a rule into the launch options where they already set it. True if changed."""
+    args = srv.get("launchArgs") or ""
+    new = args
+    if url_opt(args, key) is not None:
+        new = set_url_opt(new, key, value)
+    if key in LAUNCH_FLAGS and flag(new, LAUNCH_FLAGS[key]) is not None:
+        new = set_flag(new, LAUNCH_FLAGS[key], value)
+    if new != args:
+        srv["launchArgs"] = new
+        return True
+    return False
+
+
 def map_mods(srv: dict) -> List[str]:
     """The map's -mods list without its own map mod (e.g. Svartalfheim's)."""
     from server_manager import ARK_REFORGE_MODS
@@ -180,6 +235,29 @@ def _gus(directory: str, key: str) -> Optional[str]:
 # --------------------------------------------------------------------------- #
 # the check
 # --------------------------------------------------------------------------- #
+_CF: Dict[tuple, tuple] = {}
+
+
+def _cf_cache(mgr, ids, ask, ttl: int = 1800):
+    """CurseForge answers kept for half an hour so the health page stays quick."""
+    key = tuple(sorted(ids))
+    hit = _CF.get(key)
+    if hit and time.time() - hit[0] < ttl:
+        return hit[1]
+    found = ask(mgr, list(ids))
+    if found is not None:
+        _CF[key] = (time.time(), found)
+    return found
+
+
+def _admin_pw_not_last(args: str) -> bool:
+    head = (args or "").split(" ", 1)[0]
+    if head.startswith("-") or "?" not in head:
+        return False
+    keys = [p.split("=", 1)[0].lower() for p in head.split("?")[1:]]
+    return "serveradminpassword" in keys and keys[-1] != "serveradminpassword"
+
+
 def _issue(level, title, fix, action=None, servers=None):
     return {"level": level, "title": title, "fix": fix, "action": action, "servers": servers or []}
 
@@ -191,6 +269,7 @@ def check(mgr, server_id: str) -> dict:
     names = {s["id"]: s.get("name") or s["id"] for s in members}
     maps = []
     want = cluster_mods(mgr, cid) if cid else None
+    live = _live(mgr, [s["id"] for s in members])
     for s in members:
         args = s.get("launchArgs") or ""
         running = mgr.is_running(s["id"])
@@ -200,6 +279,11 @@ def check(mgr, server_id: str) -> dict:
                "save_dir": flag(args, "AltSaveDirectoryName"), "cluster_dir": flag(args, "ClusterDirOverride"),
                "clusterid": flag(args, "clusterid"), "own_install": bool(cid) and len(installs) > 1 and
                own_install(members, s), "job": JOBS.get(s["id"])}
+        row.update(live.get(s["id"]) or {})
+        if running and row.get("state") in (None, "stopped", "crashed"):     # the two checks disagree
+            row["state"] = "running"
+        elif not running and row.get("state") == "running":
+            row["state"] = "stopped"
         maps.append(row)
         if cid:
             if (row["clusterid"] or "") != cid:
@@ -220,6 +304,38 @@ def check(mgr, server_id: str) -> dict:
                                      "Creatures and items from a mod disappear when they're downloaded on a map "
                                      "without it. Sync puts the cluster's mod list on every map%s."
                                      % (" (restart it afterwards)" if running else ""), "sync_maps", [s["id"]]))
+    # ports another server (or another map) also uses
+    try:
+        from core import port_plan
+        mine = {s["id"] for s in members}
+        for pair in port_plan.clash_pairs(mgr):
+            if mine & set(pair["ids"]):
+                issues.append(_issue("problem", "%s use the same port (%s)" % (" and ".join(pair["names"]),
+                                                                          ", ".join(map(str, pair["ports"]))),
+                                     "Only one of them can start. Fix moves the stopped ones to free ports "
+                                     "(running ones keep theirs).", "fix_ports", pair["ids"]))
+    except Exception as e:
+        print("[WARN] ARK port check skipped: %s" % e)
+    # ASA only reads the admin password reliably as the last ?option
+    late = [r["name"] for s, r in zip(members, maps) if _admin_pw_not_last(s.get("launchArgs") or "")]
+    if late:
+        issues.append(_issue("warning", "Admin password isn't last on %s" % ", ".join(late),
+                             "ARK can miss ?ServerAdminPassword when other ?options come after it, so admin "
+                             "commands stop working. Sync puts it back at the end.", "sync_maps"))
+    # mods CurseForge doesn't have stop a map from starting
+    if cid and want:
+        try:
+            from core import ark_setup
+            found = _cf_cache(mgr, want, ark_setup.curseforge_names)
+        except Exception:
+            found = None
+        if found is not None:
+            gone = [m for m in want if m not in found]
+            if gone:
+                issues.append(_issue("problem", "CurseForge has no mod %s" % ", ".join(gone),
+                                     "ARK won't start a map with a mod it can't download (removed, or a typo in "
+                                     "the ID). Remove it in the Mods tab - creatures and items from it vanish "
+                                     "once the maps restart."))
     # save folders
     by_save: Dict[tuple, List[str]] = {}
     for r in maps:
@@ -255,6 +371,27 @@ def check(mgr, server_id: str) -> dict:
                                  "Different: %s. These must match on every map or transfers fail / creatures are "
                                  "destroyed. Copy puts the values from %s on every install (each map keeps its own "
                                  "spawns, loot and other rules)." % (", ".join(diffs), installs[0]), "copy_settings"))
+    # server plugins (AsaApi) on some maps but not others
+    if cid:
+        try:
+            from core import ark_api
+            asa = [s for s in members if ark_api.applies(s)]
+            on = [names[s["id"]] for s in asa if ark_api.uses_loader(s)]
+            off = [names[s["id"]] for s in asa if not ark_api.uses_loader(s)]
+            for r in maps:
+                r["plugins"] = r["name"] in on
+            if on and off:
+                ready = [names[s["id"]] for s in asa if not ark_api.uses_loader(s)
+                         and os.path.isfile(os.path.join(ark_api.win64(s), ark_api.LOADER))]
+                issues.append(_issue("warning", "Server plugins are on for %s but not for %s"
+                                     % (", ".join(on), ", ".join(off)),
+                                     "Plugins that work across the cluster (shops, points, kits) need AsaApi on "
+                                     "every map. %s" % ("Turn it on starts the other maps through AsaApi from "
+                                                        "their next start." if ready else
+                                     "Add AsaApi to the other install folders on their Plugins page first."),
+                                     "plugins_all" if ready else None))
+        except Exception as e:
+            print("[WARN] ARK plugin check skipped: %s" % e)
     # how long uploads wait
     if cid and installs:
         short = []
@@ -270,10 +407,282 @@ def check(mgr, server_id: str) -> dict:
             issues.append(_issue("tip", "Uploaded %s expire quickly" % ", ".join(short),
                                  "ARK deletes uploads that sit too long (the default is short). Keep them for "
                                  "30 days so nothing is lost between play sessions.", "long_uploads"))
+    try:
+        from core import rcon_config
+        deaf = [s for s in members if not rcon_config.info(s)]
+    except Exception:
+        deaf = []
+    if deaf:
+        issues.append(_issue("warning", "Tofu can't talk to %s" % ", ".join(names[s["id"]] for s in deaf),
+                             "ARK only takes commands over RCON, which needs an admin password and must not be "
+                             "switched off. Without it Tofu can't warn players, save the world before a stop, or "
+                             "see who is playing. Set an admin password in Passwords & names, then restart the map.", None,
+                             [s["id"] for s in deaf]))
+    for inst in installs:
+        try:
+            extra = not_arks(mgr, inst)
+        except Exception:
+            extra = []
+        if not extra:
+            continue
+        here = [s["id"] for s in members if _norm(s.get("directory") or "") == _norm(inst)]
+        used = [r for r in extra if r["servers"]]
+        loose = [r for r in extra if not r["servers"]]
+        bits = []
+        if used:
+            bits.append("Other servers run from folders inside it: %s." % _names(used))
+        if loose:
+            bits.append("These folders hold another game's files, and no server in Tofu runs from them: %s. "
+                        "If Tofu 1.1.4 or older copied this install for a map, they may be copies of your other "
+                        "games that came along." % _names(loose))
+        bits.append("ARK doesn't use any of them. From 1.1.5 on, Tofu leaves them out when it copies the install "
+                    "for a map.")
+        issues.append(_issue("warning", "%s also holds things that aren't ARK's" % inst, " ".join(bits), None, here))
     order = {"problem": 0, "warning": 1, "tip": 2}
     issues.sort(key=lambda i: order.get(i["level"], 3))
+    pw = POWER.get(cid or server_id)
+    if pw and pw.get("state") == "working":
+        pw["text"] = power_text(pw)
     return {"cluster": cid, "name": sc["name"], "maps": maps, "installs": installs, "issues": issues,
-            "mods": want if cid else None}
+            "mods": want if cid else None, "power": pw,
+            "players": sum(m.get("players") or 0 for m in maps)}
+
+
+def _live(mgr, ids) -> Dict[str, dict]:
+    """State, players, uptime, ports and pending update for each map (empty if the manager can't say)."""
+    out: Dict[str, dict] = {}
+    try:
+        statuses = {x.get("id"): x for x in mgr.get_all_statuses()}
+    except Exception:
+        statuses = {}
+    for sid in ids:
+        st = statuses.get(sid) or {}
+        row = {"state": st.get("state") or ("running" if st.get("isRunning") else "stopped"),
+               "players": st.get("playerCount"), "max_players": st.get("maxPlayers"),
+               "uptime": st.get("uptimeSeconds"), "update": bool(st.get("updateAvailable"))}
+        try:
+            row["ports"] = {p["name"].lower(): p["port"] for p in mgr.get_server_ports(sid) or []}
+        except Exception:
+            row["ports"] = {}
+        out[sid] = row
+    return out
+
+
+# --------------------------------------------------------------------------- #
+# start, stop or restart the whole cluster
+# --------------------------------------------------------------------------- #
+POWER: Dict[str, dict] = {}
+POWER_OPS = ("start", "stop", "restart")
+
+
+ARK_UP_LINE = "advertising for join"       # "Server has completed startup and is now advertising for join."
+_ARK_STAMP = re.compile(r"^\[(\d{4})\.(\d\d)\.(\d\d)-(\d\d)\.(\d\d)\.(\d\d)")
+SETTLE_AFTER = 5 * 60        # a map nobody can ask counts as loaded this long after its start at the earliest...
+SETTLE_FOR = 120             # ...once its memory has stopped growing for this long
+SETTLE_GROWTH = 0.015
+
+
+def _ark_log_says_up(srv: dict, started: float) -> bool:
+    """True when ARK's own log (ShooterGame/Saved/Logs) has the "server is up" line from this run.
+    Tofu's console capture stays empty for ARK, and without RCON the map can't be asked, so its
+    log is the one place that always says when a map can be joined."""
+    import calendar
+    folder = os.path.join(srv.get("directory") or "", "ShooterGame", "Saved", "Logs")
+    try:
+        names = [n for n in os.listdir(folder) if n.lower().startswith("shootergame") and n.lower().endswith(".log")]
+    except OSError:
+        return False
+    for n in names:
+        path = os.path.join(folder, n)
+        try:
+            if os.path.getmtime(path) < started - 5:
+                continue                        # not written since this map started
+            with open(path, "rb") as f:
+                f.seek(0, 2)
+                f.seek(max(0, f.tell() - 512 * 1024))
+                text = f.read().decode("utf-8", "replace")
+        except OSError:
+            continue
+        for line in text.splitlines():
+            if ARK_UP_LINE not in line:
+                continue
+            m = _ARK_STAMP.match(line.strip())
+            if not m:
+                return True                     # no time on the line: the file is from this run, good enough
+            try:                                # ARK stamps its log lines in UTC
+                at = calendar.timegm(tuple(int(x) for x in m.groups()) + (0, 0, 0))
+            except (ValueError, OverflowError):
+                return True
+            if at >= started - 5:
+                return True
+    return False
+
+
+def _up_how(mgr, sid: str, mem: list, now: Optional[float] = None) -> Optional[str]:
+    """How Tofu can tell this map has finished loading, or None while it can't:
+    "answered" (it answered Tofu's question for its players), "ready" (this run is marked ready),
+    "log" (ARK's own log says so) or "settled" (nobody can ask it, and it stopped loading)."""
+    now = time.time() if now is None else now
+    try:
+        if mgr.poll_players(sid) is not None:
+            return "answered"
+    except Exception:
+        pass
+    srv = mgr.get_server(sid) or {}
+    try:
+        rec = mgr._read_registry(sid) or {}
+    except Exception:
+        rec = {}
+    started = rec.get("started_at")
+    try:
+        from core import ready
+        if ready.is_ready(rec, started):
+            return "ready"
+    except Exception:
+        pass
+    try:
+        if started and _ark_log_says_up(srv, float(started)):
+            return "log"
+    except Exception:
+        pass
+    # last resort, for a map with RCON off whose log says nothing: loading makes a map's memory
+    # climb the whole time, so memory that has stood still for a while means it is done
+    try:
+        st = next((x for x in mgr.get_all_statuses() if x.get("id") == sid), None) or {}
+        mb = st.get("memUsageMB")
+    except Exception:
+        mb = None
+    if mb:
+        mem.append((now, float(mb)))
+        while len(mem) > 2 and mem[1][0] <= now - SETTLE_FOR:
+            mem.pop(0)
+        if started and now - float(started) >= SETTLE_AFTER and now - mem[0][0] >= SETTLE_FOR \
+                and max(m for _t, m in mem) <= min(m for _t, m in mem) * (1 + SETTLE_GROWTH):
+            return "settled"
+    return None
+
+
+def _wait_ready(mgr, sid: str, limit: float, poll: float, job: Optional[dict] = None) -> bool:
+    """Wait until the map has finished loading (see _up_how) or stops; False if Tofu never saw it."""
+    end = time.time() + limit
+    mem: list = []
+    if job is not None:
+        job["phase"], job["phase_since"] = "loading", time.time()
+    try:
+        while time.time() < end:
+            if not mgr.is_running(sid):
+                return False
+            how = _up_how(mgr, sid, mem)
+            if how:
+                if job is not None:
+                    job.setdefault("how", {})[sid] = how
+                return True
+            time.sleep(poll)
+        return False
+    finally:
+        if job is not None:
+            job["phase"] = None
+
+
+def power_text(pw: dict) -> str:
+    """One line on a running start, stop or restart of the cluster, for both apps."""
+    verbs = {"start": "Starting", "stop": "Stopping", "restart": "Restarting"}
+    text = "%s maps: %d of %d done" % (verbs.get(pw.get("op"), "Working on"), pw.get("done") or 0, pw.get("total") or 0)
+    if pw.get("current"):
+        text += " - now " + pw["current"]
+        if pw.get("phase") == "loading":
+            mins = int((time.time() - float(pw.get("phase_since") or time.time())) // 60)
+            text += ", waiting until it has loaded" + (" (%d min so far)" % mins if mins else "")
+            text += ". The next map starts then."
+    return text
+
+
+def power(mgr, server_id: str, op: str, user: str = "system", background: bool = True,
+          wait_ready: float = 900.0, poll: float = 10.0, warn_minutes=None) -> dict:
+    """Start, stop or restart every map of the cluster.
+
+    start   - starts stopped maps one at a time, each once the last can be joined, so the PC isn't
+              loading every map at once (ARK maps use a lot of memory while they load).
+    stop    - warns players on running maps, then stops them all.
+    restart - one map at a time: warns that map, restarts it and waits until it can be joined before
+              the next, so players can hop to another map instead of everyone being kicked at once.
+    Progress is in POWER[cluster id] and shown by check()."""
+    if op not in POWER_OPS:
+        raise ValueError("Unknown action")
+    sc = scope(mgr, server_id)
+    key = sc["cluster"] or server_id
+    if (POWER.get(key) or {}).get("state") == "working":
+        raise ValueError("The cluster is already being %s - wait for that to finish" % {
+            "start": "started", "stop": "stopped", "restart": "restarted"}[POWER[key]["op"]])
+    members = sc["members"]
+    if op == "start":
+        todo = [s for s in members if not mgr.is_running(s["id"])]
+    else:
+        todo = [s for s in members if mgr.is_running(s["id"])]
+    if not todo:
+        return {"note": "Every map is already %s." % ("running" if op == "start" else "stopped"), "maps": 0}
+    job = {"op": op, "state": "working", "done": 0, "total": len(todo), "current": None, "failed": [],
+           "slow": [], "started": time.time(), "phase": None}
+    POWER[key] = job
+    names = {s["id"]: s.get("name") or s["id"] for s in todo}
+    mgr._audit("ark_power", server_id, user=user, op=op, maps=len(todo))
+
+    def ok(res) -> bool:
+        return not (isinstance(res, dict) and (res.get("status") == "error" or res.get("error")))
+
+    def run():
+        try:
+            if op == "stop":
+                job["current"] = "warning players"
+                mgr.warn_players([s["id"] for s in todo], action="stopping", minutes=warn_minutes)
+                for s in todo:
+                    job["current"] = names[s["id"]]
+                    try:
+                        if not ok(mgr.stop_server(s["id"], user=user)):
+                            job["failed"].append(names[s["id"]])
+                    except Exception as e:
+                        job["failed"].append("%s (%s)" % (names[s["id"]], e))
+                    job["done"] += 1
+            else:
+                for n, s in enumerate(todo):
+                    sid = s["id"]
+                    job["current"], job["phase"] = names[sid], "starting"
+                    try:
+                        if op == "restart":
+                            mgr.warn_players([sid], action="restarting", minutes=warn_minutes)
+                            res = mgr.restart_server(sid, user=user)
+                        else:
+                            res = mgr.start_server(sid, user=user)
+                        if not ok(res):
+                            job["failed"].append(names[sid])
+                        elif n < len(todo) - 1 and not _wait_ready(mgr, sid, wait_ready, poll, job):
+                            job["slow"].append(names[sid])
+                    except Exception as e:
+                        job["failed"].append("%s (%s)" % (names[sid], e))
+                    job["done"] += 1
+            job["state"] = "failed" if job["failed"] and len(job["failed"]) == len(todo) else "done"
+        except Exception as e:
+            job.update(state="failed", error=str(e))
+        job["current"] = job["phase"] = None
+        job["finished"] = time.time()
+        bits = ["%s %d of %d map%s" % ({"start": "Started", "stop": "Stopped", "restart": "Restarted"}[op],
+                                       len(todo) - len(job["failed"]), len(todo), "" if len(todo) == 1 else "s")]
+        if job["failed"]:
+            bits.append("couldn't %s %s" % (op, ", ".join(job["failed"])))
+        if job["slow"]:
+            bits.append("Tofu couldn't tell when %s had loaded, so it waited %d minutes and moved on"
+                        % (", ".join(job["slow"]), round(wait_ready / 60)))
+        job["note"] = "; ".join(bits) + "."
+
+    if background:
+        threading.Thread(target=run, daemon=True, name="ark-power").start()
+        verb = {"start": "Starting %d map%s one at a time",
+                "stop": "Warning players, then stopping %d map%s",
+                "restart": "Restarting %d map%s one at a time, so players can move to another map"}[op]
+        return {"note": verb % (len(todo), "" if len(todo) == 1 else "s") + ". This page shows the progress.",
+                "maps": len(todo)}
+    run()
+    return {"note": job["note"], "maps": len(todo), "failed": job["failed"], "slow": job["slow"]}
 
 
 # --------------------------------------------------------------------------- #
@@ -311,6 +720,16 @@ def fix(mgr, server_id: str, action: str, user: str = "system") -> dict:
                         "before this are still in each install's own clusters folder." % target}
     if action == "copy_settings":
         return copy_settings(mgr, server_id, user=user)
+    if action == "fix_ports":
+        from core import port_plan
+        res = port_plan.fix_all(mgr, user=user)
+        moved = [m.get("name") or m.get("id") for m in res.get("moved") or []]
+        note = ("Moved %s to free ports. Forward the new game ports on your router." % ", ".join(moved)) \
+            if moved else "Nothing could be moved."
+        skipped = ["%s (%s)" % (x.get("name"), x.get("reason")) for x in res.get("skipped") or []]
+        if skipped:
+            note += " Left as they are: %s." % "; ".join(skipped)
+        return {"note": note}
     if action == "update_all":
         import threading
 
@@ -326,6 +745,21 @@ def fix(mgr, server_id: str, action: str, user: str = "system") -> dict:
         save_rules(mgr, server_id, {"TributeDinoExpirationSeconds": MONTH, "TributeItemExpirationSeconds": MONTH,
                                     "TributeCharacterExpirationSeconds": MONTH}, user=user)
         return {"note": "Uploads are now kept for 30 days on every map. Restart running maps to use it."}
+    if action == "plugins_all":
+        from core import ark_api
+        done, left = [], []
+        for srv in sc["members"]:
+            if not ark_api.applies(srv) or ark_api.uses_loader(mgr.get_server(srv["id"]) or srv):
+                continue
+            try:
+                done += ark_api.use(mgr, srv["id"], True, user=user)["changed"]
+            except (ValueError, RuntimeError) as e:
+                left.append("%s (%s)" % (srv.get("name"), e))
+        note = ("%s now start%s through AsaApi from the next start." % (", ".join(done), "" if len(done) > 1 else "s")
+                ) if done else "No map was changed."
+        if left:
+            note += " Not changed: %s." % "; ".join(left)
+        return {"note": note}
     raise ValueError("Unknown fix")
 
 
@@ -337,19 +771,36 @@ def copy_settings(mgr, server_id: str, user: str = "system") -> dict:
     src = sc["installs"][0]
     vals = {k: _gus(src, k) for k in PARITY_KEYS}
     done = 0
+    queued = []
+    _flush_waiting(mgr, sc)
     for d in sc["installs"][1:]:
         p = ark_ini.gus_ini(d)
+        todo = {k: v for k, v in vals.items() if v is not None or _gus(d, k) is not None}
+        live = _running_on(mgr, sc, d)
+        if todo and live:
+            # a running map rewrites GameUserSettings.ini when it stops, which would undo the copy:
+            # it goes in right before that map's next start instead
+            from core import config_forms
+            for sid in live:
+                config_forms.queue_ini(mgr, sid, p, "ServerSettings", todo)
+            queued += live
+            done += 1
+            continue
         if os.path.isfile(p):
-            shutil.copy2(p, p + ".bak")
+            safe_write.backup(p)
         else:
             os.makedirs(os.path.dirname(p), exist_ok=True)
             open(p, "a").close()
-        for k, v in vals.items():
-            if v is not None or _gus(d, k) is not None:
-                ini_set(p, "ServerSettings", k, v)
+        for k, v in todo.items():
+            ini_set(p, "ServerSettings", k, v)
         done += 1
     mgr._audit("ark_copy_settings", server_id, user=user, source=src)
-    return {"note": "Transfer settings from %s are now on %d other install(s)." % (src, done), "files": done}
+    note = "Transfer settings from %s are now on %d other install(s)." % (src, done)
+    if queued:
+        note += (" %s %s running, so the copy is applied right before the next start." % (
+            ", ".join(sorted({(mgr.get_server(i) or {}).get("name") or i for i in queued})),
+            "is" if len(set(queued)) == 1 else "are"))
+    return {"note": note, "files": done, "pending": bool(queued)}
 
 
 def preflight(mgr, srv: dict) -> List[str]:
@@ -379,8 +830,14 @@ def read_rules(mgr, server_id: str, where: str = "all") -> List[dict]:
     d = sc["installs"][0] if sc["installs"] else ""
     out = []
     for key, label, kind, help_text, group in RULES:
-        out.append({"key": key, "label": label, "kind": kind, "help": help_text, "group": group,
-                    "value": _gus(d, key)})
+        on_line = launch_value(sc["server"], key)
+        row = {"key": key, "label": label, "kind": kind, "help": help_text, "group": group,
+               "value": on_line if on_line is not None else _gus(d, key)}
+        if on_line is not None:
+            row["source"] = "launch"        # set in the launch options, which win over the file
+            row["help"] = ((help_text + " ") if help_text else "") + \
+                "Set in this map's launch options, which ARK uses instead of the settings file."
+        out.append(row)
     nums = ark_ini.read_numbers(ark_ini.game_ini(d))
     out.append({"key": "SupplyCrateLootQualityMultiplier", "label": "Supply drop loot quality", "kind": "float",
                 "help": "Higher = better items in drops and crates.", "group": "Loot",
@@ -423,13 +880,24 @@ def save_rules(mgr, server_id: str, values: Dict[str, object], user: str = "syst
         elif k in ark_ini.NUM_KEYS:
             nums[k] = None if _clean("float", v) is None else float(_clean("float", v))
     shared = {k: v for k, v in gus.items() if k in PARITY_KEYS}
+    on_line = _save_to_launch(mgr, sc, gus, shared)
+    _flush_waiting(mgr, sc)
+    queued = []
     for d in sc["all_installs"]:
         mine = d in sc["installs"]
         todo = gus if mine else shared
         p = ark_ini.gus_ini(d)
+        live = _running_on(mgr, sc, d)
+        if todo and live:
+            # ARK writes GameUserSettings.ini when it stops, which would undo these: apply them before the next start
+            from core import config_forms
+            for sid in live:
+                config_forms.queue_ini(mgr, sid, p, "ServerSettings", todo)
+            queued += live
+            todo = {}
         if todo:
             if os.path.isfile(p):
-                shutil.copy2(p, p + ".bak")
+                safe_write.backup(p)
             else:
                 os.makedirs(os.path.dirname(p), exist_ok=True)
                 open(p, "a").close()
@@ -439,9 +907,64 @@ def save_rules(mgr, server_id: str, values: Dict[str, object], user: str = "syst
             ark_ini.save(ark_ini.game_ini(d), numbers=nums)
     mgr._audit("ark_rules", server_id, user=user, keys=sorted(list(gus) + list(nums)), where=sc["where"])
     note = _restart_note(mgr, sc)
+    if on_line:
+        note += (" %s %s set in the launch options, so %s changed there too (the launch options win "
+                 "over the settings file)." % (", ".join(on_line), "is" if len(on_line) == 1 else "are",
+                                               "it was" if len(on_line) == 1 else "they were"))
     if sc["where"] == "this" and shared:
         note += " Transfer settings (%s) went to every map so transfers keep working." % ", ".join(sorted(shared))
-    return {"saved": len(gus) + len(nums), "installs": len(sc["installs"]), "note": note}
+    if queued:
+        note += (" ARK rewrites its settings file when it stops, so the changes for %s will be applied right "
+                 "before the next start." % ", ".join(sorted({(mgr.get_server(i) or {}).get("name") or i
+                                                               for i in queued})))
+    return {"saved": len(gus) + len(nums), "installs": len(sc["installs"]), "note": note,
+            "pending": bool(queued), "launch": on_line}
+
+
+def _save_to_launch(mgr, sc, gus: dict, shared: dict) -> List[str]:
+    """Rules that a map sets in its launch options are changed there. Shared transfer rules
+    go to every map in the cluster, the rest to the maps in scope. Returns the keys changed."""
+    if not gus:
+        return []
+    ids = {s["id"] for s in sc["members"]}
+    cid = sc.get("cluster")
+    changed_keys = set()
+    with mgr._lock:
+        servers = mgr.load_servers()
+        for s in servers:
+            mine = s.get("id") in ids
+            if not mine and not (cid and s.get("clusterId") == cid and shared):
+                continue
+            for k, v in (gus if mine else shared).items():
+                if _set_launch_value(s, k, v):
+                    changed_keys.add(k)
+        if changed_keys:
+            mgr.save_servers(servers)
+    return sorted(changed_keys)
+
+
+def _running_on(mgr, sc, directory: str) -> List[str]:
+    """Running servers that use this install folder (any of them rewrites its settings on exit)."""
+    out = []
+    for s in mgr.load_servers():
+        if _norm(s.get("directory") or "") == _norm(directory):
+            try:
+                if mgr.is_running(s["id"]):
+                    out.append(s["id"])
+            except Exception:
+                pass
+    return out
+
+
+def _flush_waiting(mgr, sc):
+    """Changes still waiting from while a map ran go in before a direct save, so they can't be
+    applied at the next start on top of this newer one."""
+    from core import config_forms
+    for s in sc["members"]:
+        try:
+            config_forms.flush_pending(mgr, s["id"])
+        except Exception as e:
+            print(f"[WARN] waiting settings changes: {e}")
 
 
 def _restart_note(mgr, sc) -> str:
@@ -459,43 +982,203 @@ def _scope_info(sc) -> dict:
 
 
 def read_spawns(mgr, server_id: str, where: str = "all") -> dict:
+    """The spawn rules of the first install folder in scope. ``by_map`` lists the creatures
+    whose rule isn't the same in every install folder (set on the By map page, core/ark_homes.py)."""
     from core import ark_catalog
     sc = scope(mgr, server_id, where)
-    rules = ark_ini.read_spawns(ark_ini.game_ini(sc["installs"][0])) if sc["installs"] else []
+    per = [ark_ini.read_spawns(ark_ini.game_ini(d)) for d in sc["installs"]]
+    rules = per[0] if per else []
+    by_map = []
+    if len(per) > 1:
+        tables = [{r["from"].lower(): r["to"] for r in rs} for rs in per]
+        spelled = {r["from"].lower(): r["from"] for rs in per for r in rs}
+        by_map = sorted(cls for k, cls in spelled.items() if len({t.get(k) for t in tables}) > 1)
+    mods = _mod_names(mgr, server_id)
     for r in rules:
-        r["from_name"] = ark_catalog.creature_name(r["from"])
-        r["to_name"] = ark_catalog.creature_name(r["to"]) if r["to"] else ""
-    return dict(_scope_info(sc), rules=rules)
+        r["from_name"] = mods.get(r["from"].lower()) or ark_catalog.creature_name(r["from"])
+        r["to_name"] = (mods.get(r["to"].lower()) or ark_catalog.creature_name(r["to"])) if r["to"] else ""
+    return dict(_scope_info(sc), rules=rules, by_map=by_map,
+                by_map_names={c: mods.get(c.lower()) or ark_catalog.creature_name(c) for c in by_map})
 
 
-def save_spawns(mgr, server_id: str, rules: List[dict], user: str = "system", where: str = "all") -> dict:
+def save_spawns(mgr, server_id: str, rules: List[dict], user: str = "system", where: str = "all",
+                touched: Optional[List[str]] = None) -> dict:
+    """Save the page's rules. With one install folder they simply become its rules. With several,
+    only what this save changes is put on every install, so creatures set apart per map (By map)
+    stay apart: ``touched`` names the creatures changed on the page; without it, the change is
+    worked out against the first install folder - the one the page was showing."""
     sc = scope(mgr, server_id, where)
-    for d in sc["installs"]:
-        ark_ini.save(ark_ini.game_ini(d), spawns=rules)
+    _flush_waiting(mgr, sc)
+    installs = sc["installs"]
+    if len(installs) <= 1:
+        for d in installs:
+            ark_ini.save(ark_ini.game_ini(d), spawns=rules)
+    else:
+        want = {}
+        for r in rules:
+            f = ark_ini._cls(r.get("from")) if isinstance(r, dict) else ""
+            if f and f.lower() not in want:
+                want[f.lower()] = {"from": f, "to": ark_ini._cls(r.get("to"), True)}
+        if touched is None:
+            base = {r["from"].lower(): r["to"] for r in ark_ini.read_spawns(ark_ini.game_ini(installs[0]))}
+            changed = {k for k in set(base) | set(want)
+                       if (k in base) != (k in want) or (k in want and want[k]["to"] != base[k])}
+        else:
+            changed = {str(c or "").lower() for c in touched}
+        for d in installs:
+            path = ark_ini.game_ini(d)
+            cur = ark_ini.read_spawns(path)
+            out = [r for r in cur if r["from"].lower() not in changed]
+            out += [dict(want[k]) for k in want if k in changed]
+            if [(r["from"].lower(), r["to"]) for r in out] != [(r["from"].lower(), r["to"]) for r in cur]:
+                ark_ini.save(path, spawns=out)
     mgr._audit("ark_spawns", server_id, user=user, rules=len(rules))
     note = _restart_note(mgr, sc) + " Creatures already in the world stay until they die or you wipe wild creatures."
     return {"saved": len(rules), "note": note}
 
 
-def read_loot(mgr, server_id: str, where: str = "all") -> dict:
+def _mod_names(mgr, server_id: str) -> Dict[str, str]:
+    """Names from the cluster's own mod list (core/ark_modlib.py), by class name in lower case."""
+    from core import ark_modlib
+    return ark_modlib.names(mgr, server_id)
+
+
+def _name_loot(r: dict, mods: Optional[Dict[str, str]] = None) -> dict:
     from core import ark_catalog
+    mods = mods or {}
+    r["crate_name"] = ark_catalog.crate_name(r.get("crate"))
+    for st in r.get("sets") or []:
+        for e in st.get("entries") or []:
+            for i in e.get("items") or []:
+                i["name"] = mods.get(str(i["cls"]).lower()) or ark_catalog.item_name(i["cls"])
+    return r
+
+
+def read_loot(mgr, server_id: str, where: str = "all") -> dict:
     sc = scope(mgr, server_id, where)
     loot = ark_ini.read_loot(ark_ini.game_ini(sc["installs"][0])) if sc["installs"] else []
-    for r in loot:
-        r["crate_name"] = ark_catalog.crate_name(r.get("crate"))
-        for i in r.get("items") or []:
-            i["name"] = ark_catalog.item_name(i["cls"])
-    return dict(_scope_info(sc), loot=loot)
+    mods = _mod_names(mgr, server_id)
+    return dict(_scope_info(sc), loot=[_name_loot(r, mods) for r in loot])
 
 
 def save_loot(mgr, server_id: str, loot: List[dict], user: str = "system", where: str = "all") -> dict:
     sc = scope(mgr, server_id, where)
+    _flush_waiting(mgr, sc)
     for r in loot:          # validate before touching any file
         ark_ini.loot_to_struct(r)
     for d in sc["installs"]:
         ark_ini.save(ark_ini.game_ini(d), loot=loot)
     mgr._audit("ark_loot", server_id, user=user, crates=len(loot))
     return {"saved": len(loot), "note": _restart_note(mgr, sc)}
+
+
+def loot_tools(op: str, crate: Optional[dict] = None, text: str = "") -> dict:
+    """Helpers the loot editors use (no files touched):
+    odds  - about how often each item comes out of one opening of ``crate``
+    line  - the Game.ini line for ``crate`` (to paste into another server or tool)
+    paste - crates read from pasted Game.ini lines (from a guide or another tool)"""
+    from core import ark_catalog
+    if op == "odds":
+        rows = ark_ini.loot_odds(crate or {})
+        for x in rows:
+            x["name"] = ark_catalog.item_name(x["cls"])
+        return {"odds": rows, "add": (crate or {}).get("mode") == "add"}
+    if op == "line":
+        return {"line": ark_ini.LOOT_KEY + "=" + ark_ini.loot_to_struct(crate or {})}
+    if op == "paste":
+        return {"loot": [_name_loot(r) for r in ark_ini.loot_lines_from_text(text)]}
+    raise ValueError("Unknown loot tool")
+
+
+def read_stacks(mgr, server_id: str, where: str = "all") -> dict:
+    from core import ark_catalog
+    sc = scope(mgr, server_id, where)
+    rows = ark_ini.read_stacks(ark_ini.game_ini(sc["installs"][0])) if sc["installs"] else []
+    for r in rows:
+        r["name"] = ark_catalog.item_name(r["cls"])
+    mult = _gus(sc["installs"][0], "ItemStackSizeMultiplier") if sc["installs"] else None
+    return dict(_scope_info(sc), rows=rows, multiplier=mult)
+
+
+def save_stacks(mgr, server_id: str, rows: List[dict], user: str = "system", where: str = "all") -> dict:
+    sc = scope(mgr, server_id, where)
+    _flush_waiting(mgr, sc)
+    ark_ini.stack_lines(rows)        # validate before touching any file
+    for d in sc["installs"]:
+        ark_ini.save(ark_ini.game_ini(d), stacks=rows)
+    mgr._audit("ark_stacks", server_id, user=user, items=len(rows))
+    return {"saved": len(rows), "note": _restart_note(mgr, sc)}
+
+
+def read_engrams(mgr, server_id: str, where: str = "all") -> dict:
+    from core import ark_engrams
+    sc = scope(mgr, server_id, where)
+    data = ark_engrams.read(ark_ini.game_ini(sc["installs"][0])) if sc["installs"] else ark_engrams.read("")
+    return dict(_scope_info(sc), **data)
+
+
+def save_engrams(mgr, server_id: str, model: dict, user: str = "system", where: str = "all") -> dict:
+    """model: {"rows", "only_listed", "unlock_all", "points_per_level"} - a missing key is left alone."""
+    from core import ark_engrams
+    sc = scope(mgr, server_id, where)
+    _flush_waiting(mgr, sc)
+    model = {k: model[k] for k in ("rows", "only_listed", "unlock_all", "points_per_level") if k in (model or {})}
+    ark_engrams.lines(model)          # validate before touching any file
+    n = 0
+    for d in sc["installs"]:
+        n = ark_engrams.save(ark_ini.game_ini(d), model)
+    mgr._audit("ark_engrams", server_id, user=user, engrams=n, where=sc["where"])
+    note = _restart_note(mgr, sc)
+    if model.get("only_listed"):
+        note += " Only the engrams in your list can be learned now."
+    return {"saved": n, "note": note}
+
+
+def read_levels(mgr, server_id: str, where: str = "all") -> dict:
+    from core import ark_levels
+    sc = scope(mgr, server_id, where)
+    data = ark_levels.read(ark_ini.game_ini(sc["installs"][0]) if sc["installs"] else "")
+    return dict(_scope_info(sc), **data)
+
+
+def save_levels(mgr, server_id: str, model: dict, user: str = "system", where: str = "all") -> dict:
+    from core import ark_levels
+    sc = scope(mgr, server_id, where)
+    _flush_waiting(mgr, sc)
+    model = {k: (model or {}).get(k) for k in ("player", "dino", "max_xp_player", "max_xp_dino")}
+    ark_levels.lines(model)          # validate before touching any file
+    for d in sc["installs"]:
+        ark_levels.save(ark_ini.game_ini(d), model)
+    n = len(model["player"] or [])
+    mgr._audit("ark_levels", server_id, user=user, player_levels=n + 1 if n else 0,
+               dino_levels=len(model["dino"] or []), where=sc["where"])
+    note = _restart_note(mgr, sc)
+    if n:
+        note += " Players can reach level %d (plus any ascension levels)." % (n + 1)
+    return {"saved": n, "note": note}
+
+
+def read_crafting(mgr, server_id: str, where: str = "all") -> dict:
+    from core import ark_catalog, ark_engrams
+    sc = scope(mgr, server_id, where)
+    rows = ark_engrams.read_crafting(ark_ini.game_ini(sc["installs"][0])) if sc["installs"] else []
+    for r in rows:
+        r["name"] = ark_catalog.item_name(r["cls"]) if r.get("cls") else "Line from another tool"
+        for x in r.get("resources") or []:
+            x["name"] = ark_catalog.item_name(x["cls"])
+    return dict(_scope_info(sc), rows=rows)
+
+
+def save_crafting(mgr, server_id: str, rows: List[dict], user: str = "system", where: str = "all") -> dict:
+    from core import ark_catalog, ark_engrams
+    sc = scope(mgr, server_id, where)
+    _flush_waiting(mgr, sc)
+    ark_engrams.crafting_lines(rows, ark_catalog.item_name)      # validate before touching any file
+    n = 0
+    for d in sc["installs"]:
+        n = ark_engrams.save_crafting(ark_ini.game_ini(d), rows, ark_catalog.item_name)
+    mgr._audit("ark_crafting", server_id, user=user, items=n, where=sc["where"])
+    return {"saved": n, "note": _restart_note(mgr, sc)}
 
 
 def rules_info(mgr, server_id: str, where: str = "all") -> dict:
@@ -542,12 +1225,87 @@ def default_target(srv: dict) -> str:
     return cand
 
 
-def _walk(src: str):
-    """(path, size) for every file to copy, skipping logs / crash dumps / the old uploads folder."""
+# What an ARK: Survival Ascended install holds at its top: these three folders and a few
+# loose files. Anything else in the folder was put there by someone or something else.
+ARK_TOP = {"engine", "shootergame", "steamapps"}
+# inside steamapps: other games' files and half-finished downloads never belong in a copy
+STEAMAPPS_SKIP = {"common", "downloading", "temp", "shadercache"}
+PROGRAM_ENDS = (".exe", ".jar")
+
+
+def not_arks(mgr, install: str) -> List[dict]:
+    """Folders at the top of an ARK install folder that aren't ARK's own files: another
+    server's folder, or another game. [{"name", "servers": [names of Tofu servers that
+    run from it]}], sorted by name. Empty for an install that holds only ARK.
+
+    A folder counts when a server in Tofu runs from it (or from a folder inside it), or
+    when it looks like a game of its own: a steamapps folder, a steam_appid.txt, its own
+    ShooterGame, or a program right at its top. Plain folders (notes, pictures) don't."""
+    install = os.path.normpath(install or "")
+    try:
+        names = sorted(os.listdir(install), key=str.lower)
+    except OSError:
+        return []
+    base = _norm(install)
+    others: Dict[str, List[str]] = {}
+    try:
+        servers = mgr.load_servers() if mgr is not None else []
+    except Exception:
+        servers = []
+    for s in servers:
+        d = _norm(s.get("directory") or "")
+        if d and d != base and d.startswith(base + os.sep):
+            top = d[len(base) + 1:].split(os.sep)[0]
+            others.setdefault(top, []).append(s.get("name") or s.get("id") or "a server")
+    out = []
+    for name in names:
+        full = os.path.join(install, name)
+        if name.lower() in ARK_TOP or not os.path.isdir(full):
+            continue
+        used = others.get(os.path.normcase(name)) or []
+        game = False
+        if not used:
+            try:
+                inside = os.listdir(full)
+            except OSError:
+                inside = []
+            low = {x.lower() for x in inside}
+            game = bool(low & {"steamapps", "steam_appid.txt", "shootergame"}) or any(
+                x.endswith(PROGRAM_ENDS) and os.path.isfile(os.path.join(full, y))
+                for x, y in ((i.lower(), i) for i in inside))
+        if used or game:
+            out.append({"name": name, "servers": sorted(used)})
+    return out
+
+
+def _names(rows: List[dict], limit: int = 8) -> str:
+    names = [r["name"] for r in rows]
+    more = len(names) - limit
+    return ", ".join(names[:limit]) + (" and %d more" % more if more > 0 else "")
+
+
+def _walk(src: str, leave=(), app_id: str = "2430930"):
+    """(path, size) for every file to copy: ARK's own files only. Skipped: logs, crash dumps,
+    the old uploads folder, the top folders named in ``leave`` (other games - see not_arks),
+    and in steamapps other games' files and half-finished downloads."""
+    leave = {os.path.normcase(x) for x in leave}
+    steamapps = os.path.normcase("steamapps")
+    mine = "appmanifest_%s.acf" % app_id
     for root, dirs, files in os.walk(src):
-        dirs[:] = [d for d in dirs
-                   if os.path.normcase(os.path.relpath(os.path.join(root, d), src)) not in SKIP_DIRS]
+        rel_root = os.path.normcase(os.path.relpath(root, src))
+        top = rel_root == os.curdir
+        keep = []
+        for d in dirs:
+            rel = os.path.normcase(os.path.relpath(os.path.join(root, d), src))
+            if rel in SKIP_DIRS or (top and os.path.normcase(d) in leave):
+                continue
+            if rel_root == steamapps and d.lower() in STEAMAPPS_SKIP:
+                continue
+            keep.append(d)
+        dirs[:] = keep
         for f in files:
+            if rel_root == steamapps and f.lower().startswith("appmanifest_") and f.lower() != mine:
+                continue
             p = os.path.join(root, f)
             try:
                 yield p, os.path.getsize(p)
@@ -569,7 +1327,9 @@ def separate_plan(mgr, server_id: str, target: Optional[str] = None) -> dict:
         raise ValueError("Pick a folder outside the current install.")
     if os.path.exists(target) and os.listdir(target):
         raise ValueError("%s isn't empty - pick a new folder." % target)
-    total = sum(sz for _p, sz in _walk(src))
+    left = not_arks(mgr, src)
+    app_id = str(srv.get("appId") or "2430930")
+    total = sum(sz for _p, sz in _walk(src, [r["name"] for r in left], app_id))
     probe = target
     while probe and not os.path.exists(probe):
         probe = os.path.dirname(probe)
@@ -579,7 +1339,11 @@ def separate_plan(mgr, server_id: str, target: Optional[str] = None) -> dict:
         free = None
     return {"source": src, "target": target, "bytes": total, "free": free,
             "fits": free is None or free > total * 1.05 + 256 * 1024 ** 2,
-            "running": mgr.is_running(server_id), "name": srv.get("name")}
+            "running": mgr.is_running(server_id), "name": srv.get("name"),
+            # other games that sit in the same folder: never part of the copy
+            "left_out": [r["name"] for r in left], "app_id": app_id,
+            "left_out_note": ("Left out of the copy, because they aren't ARK's files: %s." % _names(left))
+            if left else ""}
 
 
 def separate(mgr, server_id: str, target: Optional[str] = None, user: str = "system",
@@ -605,7 +1369,7 @@ def separate(mgr, server_id: str, target: Optional[str] = None, user: str = "sys
     done, total = 0, max(1, plan["bytes"])
     os.makedirs(dst, exist_ok=True)
     last = 0.0
-    for p, sz in _walk(src):
+    for p, sz in _walk(src, plan["left_out"], plan["app_id"]):
         rel = os.path.relpath(p, src)
         out = os.path.join(dst, rel)
         os.makedirs(os.path.dirname(out), exist_ok=True)
@@ -631,10 +1395,11 @@ def separate(mgr, server_id: str, target: Optional[str] = None, user: str = "sys
     mgr._audit("ark_separate", server_id, user=user, source=src, target=dst)
     if progress:
         progress(100.0, "done")
-    return {"target": dst, "cluster_dir": shared,
+    return {"target": dst, "cluster_dir": shared, "left_out": plan["left_out"],
             "note": "%s now runs from %s with its own settings. Uploads for every map are in %s. Its old world "
                     "copy stays in %s as a backup. Use Open Firewall on it again, and update both installs when "
-                    "ARK updates." % (plan["name"], dst, shared, src)}
+                    "ARK updates.%s" % (plan["name"], dst, shared, src,
+                                        (" " + plan["left_out_note"]) if plan["left_out_note"] else "")}
 
 
 def start_separate(mgr, server_id: str, target: Optional[str] = None, user: str = "system") -> dict:

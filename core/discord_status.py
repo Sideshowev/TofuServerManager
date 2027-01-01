@@ -14,7 +14,7 @@ def status_lines(mgr, statuses, show_address=False):
     for st in statuses:
         state = st.get("state") or ("running" if st.get("isRunning") else "stopped")
         icon = {"running": "\U0001F7E2", "crashed": "\U0001F534"}.get(state, "\U0001F7E1" if state in (
-            "starting", "updating", "stopping", "restarting") else "\u26AA")
+            "starting", "updating", "stopping", "restarting", "restoring") else "\u26AA")
         bits = ["**%s**" % st.get("name", "?")]
         if st.get("isRunning"):
             if st.get("playerCount") is not None:
@@ -25,7 +25,8 @@ def status_lines(mgr, statuses, show_address=False):
                 bits.append("online")
         else:
             bits.append({"crashed": "crashed", "starting": "starting...", "updating": "updating...",
-                         "stopping": "stopping...", "restarting": "restarting..."}.get(state, "offline"))
+                         "stopping": "stopping...", "restarting": "restarting...",
+                         "restoring": "restoring a backup..."}.get(state, "offline"))
         if pub:
             srv = mgr.get_server(st["id"]) or {}
             try:

@@ -18,6 +18,7 @@ BUNDLE_DIR = _bundle_dir()
 APP_DIR = BASE_DIR
 CONFIG_PATH = APP_DIR / "servers.json"
 ASSETS_DIR = BUNDLE_DIR / "assets"
+REFRESH_WAIT = 0.5       # how long the window waits for the server list before carrying on
 
 if sys.stdout is None:
     sys.stdout = open(os.devnull, "w", encoding="utf-8")
@@ -42,6 +43,8 @@ from ui.wizard import AddServerWizard
 from ui.app_common import ACCENTS, build_theme, THEME, load_image  # noqa: E402,F401
 
 from core.game_catalog import GAME_PRESETS  # noqa: E402
+from activity_tracker import activity_text  # noqa: E402
+from ui.server_list import tree_layout  # noqa: E402
 
 from ui.app_server_form import ServerFormMixin  # noqa: E402
 from ui.app_settings import SettingsDialogsMixin  # noqa: E402
@@ -57,34 +60,13 @@ except Exception:
 
 
 class TofuApp(ServerFormMixin, SettingsDialogsMixin, ArkDialogsMixin, LegacyModsMixin, ctk.CTk):
-    def after(self, ms, func=None, *args):
-        """Tk isn't thread-safe: calls from worker threads are queued and run on
-        the UI thread by _pump_ui instead of touching Tk directly."""
-        if func is not None and threading.current_thread() is not threading.main_thread():
-            q = self.__dict__.get("_ui_queue")
-            if q is not None:
-                q.put((func, args))
-                return None
-        return super().after(ms, func, *args)
-
-    def _pump_ui(self):
-        import queue as _queue
-        try:
-            for _ in range(200):
-                func, args = self._ui_queue.get_nowait()
-                try:
-                    func(*args)
-                except Exception as e:
-                    print("[WARN] UI callback:", e)
-        except _queue.Empty:
-            pass
-        super().after(50, self._pump_ui)
-
     def __init__(self):
-        import queue as _queue
-        self._ui_queue = _queue.Queue()
         self._session_start = time.time()
         super().__init__()
+        # Tk isn't thread-safe: after() called from a worker thread, on this window or any
+        # dialog, is queued and run on the UI thread (ui/ui_thread.py)
+        from ui import ui_thread
+        ui_thread.install(self)
         ctk.set_appearance_mode("Dark")
         ctk.set_default_color_theme("blue")
 
@@ -136,11 +118,11 @@ class TofuApp(ServerFormMixin, SettingsDialogsMixin, ArkDialogsMixin, LegacyMods
         self._init_optional_modules()
         self.selected_server_id = None
         self._polling_active = False
+        self._restoring = set()          # servers being restored right now (closing would cut it off)
         self._poll_interval = 3.0
         self._current_config_data = None
         self._build_ui()
         perf.mark("building the window")
-        self._pump_ui()
         self._start_polling()
         self.refresh_servers()
         perf.mark("first server list")
@@ -308,6 +290,12 @@ class TofuApp(ServerFormMixin, SettingsDialogsMixin, ArkDialogsMixin, LegacyMods
             self._local_mode = False
             self._show_status("Watchdog on - servers keep running when this window closes")
             return
+        if use_agent is not False and self._watchdog_starting():
+            # it is up but slow (first start after boot, antivirus scanning it): running servers and a
+            # Discord bot from this window too would mean two of each, so wait for it instead
+            self._local_mode = False
+            self._show_status("The Watchdog is still starting - your servers will show here when it's ready")
+            return
         # Local mode: this window owns server processes.
         self._local_mode = True
         try:
@@ -323,6 +311,13 @@ class TofuApp(ServerFormMixin, SettingsDialogsMixin, ArkDialogsMixin, LegacyMods
         self._start_discord_here()
         self._show_status("Running servers from this window (Watchdog is off)"
                           if use_agent is not False else "Running servers from this window")
+
+    def _watchdog_starting(self) -> bool:
+        try:
+            from core import single_instance
+            return single_instance.held(self.manager.config_path.parent)
+        except Exception:
+            return False
 
     def _spawn_agent(self):
         import subprocess as _sp
@@ -402,6 +397,20 @@ class TofuApp(ServerFormMixin, SettingsDialogsMixin, ArkDialogsMixin, LegacyMods
         self.on_close()
 
     def on_close(self):
+        if getattr(self, "_closing", False):
+            self._show_status("Still stopping the servers - Tofu closes by itself when they've saved...")
+            return
+        if getattr(self, "_restoring", None) and not messagebox.askyesno(
+                "A restore is running",
+                "Tofu is still restoring a backup. Closing now stops it halfway and can leave that world "
+                "partly restored.\n\nClose anyway?"):
+            return
+        installing = [sid for sid, st in list(self.manager._states.items()) if st == "updating"]
+        if installing and not messagebox.askyesno(
+                "A game is downloading",
+                "Tofu is still installing or updating a game. Closing now stops the download halfway; "
+                "Install / repair carries on from there later.\n\nClose anyway?"):
+            return
         local = [sid for sid, info in list(self.manager.processes.items()) if info.is_alive]
         if local:
             ans = messagebox.askyesnocancel(
@@ -414,9 +423,35 @@ class TofuApp(ServerFormMixin, SettingsDialogsMixin, ArkDialogsMixin, LegacyMods
             if ans is None:
                 return
             if ans:
-                self._show_status("Stopping servers...")
-                self.update_idletasks()
-                self.manager.shutdown()
+                # Saving big worlds takes a while: stop them off the window thread so the window
+                # keeps answering (and nobody ends Tofu halfway), then close.
+                self._closing = True
+                self._show_status("Stopping %d server(s) so their worlds save - Tofu closes by itself "
+                                  "when they're done..." % len(local))
+                box = {}
+
+                def work():
+                    try:
+                        box["failed"] = self.manager.shutdown()
+                    except Exception as e:      # noqa: BLE001 - shown below
+                        box["failed"] = [("", str(e))]
+
+                def wait():
+                    if "failed" not in box:
+                        self.after(200, wait)
+                        return
+                    if box["failed"]:
+                        names = ", ".join(self._server_name(sid) if sid else "?" for sid, _e in box["failed"])
+                        messagebox.showwarning("Some servers didn't stop",
+                                               "These servers didn't stop cleanly: %s. Check them in Task Manager "
+                                               "before starting them again." % names)
+                    self._finish_close()
+                threading.Thread(target=work, daemon=True, name="stop-all").start()
+                self.after(200, wait)
+                return
+        self._finish_close()
+
+    def _finish_close(self):
         self._polling_active = False
         try:
             if self.activity_tracker is not None:
@@ -464,13 +499,13 @@ class TofuApp(ServerFormMixin, SettingsDialogsMixin, ArkDialogsMixin, LegacyMods
         # Visible action buttons (no hidden menus)
         self.btn_settings = ctk.CTkButton(
             topbar, text="Settings", command=self.show_settings_dialog,
-            fg_color="transparent", border_color=THEME["border"],
+            fg_color="transparent", border_width=1, border_color=THEME["border"],
             text_color=THEME["text_light"], width=70,
         )
         self.btn_settings.pack(side="right", padx=8, pady=15)
         self.btn_web = ctk.CTkButton(
             topbar, text="Web Panel", command=self.show_web_panel_dialog,
-            fg_color="transparent", border_color=THEME["border"],
+            fg_color="transparent", border_width=1, border_color=THEME["border"],
             text_color=THEME["text_light"], width=80,
         )
         self.btn_web.pack(side="right", padx=8, pady=15)
@@ -499,14 +534,14 @@ class TofuApp(ServerFormMixin, SettingsDialogsMixin, ArkDialogsMixin, LegacyMods
         self.after(60000, self._check_self_update)
         self.btn_ports = ctk.CTkButton(
             topbar, text="Ports", command=self.show_ports_dialog,
-            fg_color="transparent", border_color=THEME["border"],
+            fg_color="transparent", border_width=1, border_color=THEME["border"],
             text_color=THEME["text_light"], width=70,
         )
         self.btn_ports.pack(side="right", padx=8, pady=15)
         self.btn_ark_settings = ctk.CTkButton(
             topbar, text="ARK World",
             command=self.show_ark_window,
-            fg_color="transparent", border_color=THEME["border"],
+            fg_color="transparent", border_width=1, border_color=THEME["border"],
             text_color=THEME["text_light"], width=70,
         )
         self.btn_ark_settings.pack(side="right", padx=8, pady=15)
@@ -623,28 +658,20 @@ class TofuApp(ServerFormMixin, SettingsDialogsMixin, ArkDialogsMixin, LegacyMods
         self.btn_install = ctk.CTkButton(col_game, text="Install Game", fg_color=THEME["info"],
             command=self.install_game)
         self.btn_install.pack(fill="x", pady=(0, 4))
-        self.btn_backup_sched = ctk.CTkButton(col_game, text="Backup Schedule",
-            fg_color="transparent", border_color=THEME["border"],
-            text_color=THEME["text_light"], command=self.show_backup_schedule_dialog)
+        self.btn_backup_sched = ctk.CTkButton(col_game, text="Scheduled Tasks",
+            fg_color="transparent", border_width=1, border_color=THEME["border"],
+            text_color=THEME["text_light"], command=lambda: self._show_schedule_dialog())
         self.btn_backup_sched.pack(fill="x", pady=(0, 4))
-        self.btn_restart_sched = ctk.CTkButton(col_game, text="Restart Schedule",
-            fg_color="transparent", border_color=THEME["border"],
-            text_color=THEME["text_light"], command=self.show_restart_schedule_dialog)
-        self.btn_restart_sched.pack(fill="x", pady=(0, 4))
-        self.btn_update_sched = ctk.CTkButton(col_game, text="Update Schedule",
-            fg_color="transparent", border_color=THEME["border"],
-            text_color=THEME["text_light"], command=self.show_update_schedule_dialog)
-        self.btn_update_sched.pack(fill="x", pady=(0, 4))
-        self.btn_msg_sched = ctk.CTkButton(col_game, text="Announcements",
-            fg_color="transparent", border_color=THEME["border"],
-            text_color=THEME["text_light"], command=self.show_message_schedule_dialog)
-        self.btn_msg_sched.pack(fill="x", pady=(0, 4))
         self.btn_edit = ctk.CTkButton(col_game, text="Edit Server",
-            fg_color="transparent", border_color=THEME["border"],
+            fg_color="transparent", border_width=1, border_color=THEME["border"],
             text_color=THEME["text_light"], command=self.show_edit_dialog)
         self.btn_edit.pack(fill="x", pady=(0, 4))
+        self.btn_copy = ctk.CTkButton(col_game, text="Copy Server",
+            fg_color="transparent", border_width=1, border_color=THEME["border"],
+            text_color=THEME["text_light"], command=self.copy_selected)
+        self.btn_copy.pack(fill="x", pady=(0, 4))
         self.btn_remove = ctk.CTkButton(col_game, text="Remove Server",
-            fg_color="transparent", border_color=THEME["danger"],
+            fg_color="transparent", border_width=1, border_color=THEME["danger"],
             text_color=THEME["text_light"], command=self.remove_selected)
         self.btn_remove.pack(fill="x")
 
@@ -679,19 +706,19 @@ class TofuApp(ServerFormMixin, SettingsDialogsMixin, ArkDialogsMixin, LegacyMods
                      text_color=THEME["text_muted"]).pack(anchor="w", pady=(0, 6))
         self.btn_backup_now = ctk.CTkButton(
             col_tools, text="Backup Now", fg_color="transparent",
-            border_color=THEME["border"], text_color=THEME["text_light"],
+            border_width=1, border_color=THEME["border"], text_color=THEME["text_light"],
             command=self.backup_now,
         )
         self.btn_backup_now.pack(fill="x", pady=(0, 4))
         self.btn_restore = ctk.CTkButton(
             col_tools, text="Restore", fg_color="transparent",
-            border_color=THEME["border"], text_color=THEME["text_light"],
+            border_width=1, border_color=THEME["border"], text_color=THEME["text_light"],
             command=self.restore_backup,
         )
         self.btn_restore.pack(fill="x", pady=(0, 4))
         self.btn_workshop = ctk.CTkButton(
             col_tools, text="Workshop Mods", fg_color="transparent",
-            border_color=THEME["border"], text_color=THEME["text_light"],
+            border_width=1, border_color=THEME["border"], text_color=THEME["text_light"],
             command=self.workshop_mods_dialog,
         )   # not shown: the Mods tab replaces it
         self.btn_vs_mods = ctk.CTkButton(
@@ -701,43 +728,43 @@ class TofuApp(ServerFormMixin, SettingsDialogsMixin, ArkDialogsMixin, LegacyMods
         # not shown: the Mods tab replaces it
         self.btn_export = ctk.CTkButton(
             col_tools, text="Export Profile", fg_color="transparent",
-            border_color=THEME["border"], text_color=THEME["text_light"],
+            border_width=1, border_color=THEME["border"], text_color=THEME["text_light"],
             command=self.export_profile,
         )
         self.btn_export.pack(fill="x", pady=(0, 4))
         self.btn_import = ctk.CTkButton(
             col_tools, text="Import Profile", fg_color="transparent",
-            border_color=THEME["border"], text_color=THEME["text_light"],
+            border_width=1, border_color=THEME["border"], text_color=THEME["text_light"],
             command=self.import_profile,
         )
         self.btn_import.pack(fill="x", pady=(0, 4))
         self.btn_bring = ctk.CTkButton(
             col_tools, text="Bring Servers Here", fg_color="transparent",
-            border_color=THEME["border"], text_color=THEME["text_light"],
+            border_width=1, border_color=THEME["border"], text_color=THEME["text_light"],
             command=self.bring_servers_here,
         )
         self.btn_bring.pack(fill="x", pady=(0, 4))
         self.btn_firewall = ctk.CTkButton(
             col_tools, text="Open Firewall", fg_color="transparent",
-            border_color=THEME["border"], text_color=THEME["text_light"],
+            border_width=1, border_color=THEME["border"], text_color=THEME["text_light"],
             command=self.open_firewall_for_selected,
         )
         self.btn_firewall.pack(fill="x", pady=(0, 4))
         self.btn_players = ctk.CTkButton(
             col_tools, text="Players (allow list, bans, admins)", fg_color="transparent",
-            border_color=THEME["border"], text_color=THEME["text_light"],
+            border_width=1, border_color=THEME["border"], text_color=THEME["text_light"],
             command=self.show_players_dialog,
         )
         self.btn_players.pack(fill="x", pady=(0, 4))
         self.btn_ark_world = ctk.CTkButton(
             col_tools, text="ARK World (creatures, loot)", fg_color="transparent",
-            border_color=THEME["border"], text_color=THEME["text_light"],
+            border_width=1, border_color=THEME["border"], text_color=THEME["text_light"],
             command=self.show_ark_window,
         )
         self.btn_ark_world.pack(fill="x", pady=(0, 4))
         self.btn_connect = ctk.CTkButton(
             col_tools, text="How to Connect", fg_color="transparent",
-            border_color=THEME["border"], text_color=THEME["text_light"],
+            border_width=1, border_color=THEME["border"], text_color=THEME["text_light"],
             command=self.show_connect_dialog,
         )
         self.btn_connect.pack(fill="x")
@@ -758,7 +785,11 @@ class TofuApp(ServerFormMixin, SettingsDialogsMixin, ArkDialogsMixin, LegacyMods
             get_quick=lambda sid: __import__("core.quick_commands", fromlist=["x"]).for_server(
                 self.manager.get_server(sid) or {}),
             get_players=lambda sid: [p.get("name") for st in self._statuses if st.get("id") == sid
-                                     for p in st.get("players") or [] if p.get("name")])
+                                     for p in st.get("players") or [] if p.get("name")],
+            get_history=lambda sid: [h["cmd"] for h in __import__("core.console_logs", fromlist=["x"]).history(
+                self.manager.config_path.parent, sid)],
+            open_search=lambda sid: __import__("ui.log_search_window", fromlist=["x"]).open_log_search(
+                self, THEME, sid))
         self.live_console.pack(fill="both", expand=True, padx=10, pady=10)
         from ui.mods_tab import ModsPanel
         self.mods_panel = ModsPanel(tab_mods, THEME, self)
@@ -805,6 +836,8 @@ class TofuApp(ServerFormMixin, SettingsDialogsMixin, ArkDialogsMixin, LegacyMods
                 self.history_panel.on_shown()
             elif self.tabview.get() == "Settings":
                 self.game_panel.on_shown()
+            elif self.tabview.get() == "Logs":
+                self.load_logs()            # show the log straight away instead of waiting for Refresh
         except Exception:
             pass
 
@@ -832,6 +865,12 @@ class TofuApp(ServerFormMixin, SettingsDialogsMixin, ArkDialogsMixin, LegacyMods
             self._overview_refresh(force=True)
             self.on_server_selected()
 
+    def open_settings_file(self, server_id, file_id):
+        """Open a server's Settings tab on one file (e.g. an ARK plugin's config.json)."""
+        self.show_manage(server_id)
+        self._go_tab("Settings")
+        self.game_panel.open_file(file_id)
+
     def _card_toggle(self, server_id, state):
         if str(server_id).startswith("@"):        # a server on a linked PC
             action = "server.stop" if state == "running" else "server.start"
@@ -857,6 +896,11 @@ class TofuApp(ServerFormMixin, SettingsDialogsMixin, ArkDialogsMixin, LegacyMods
         def done(r):
             if isinstance(r, dict) and r.get("via") == "rcon" and not r.get("echoed"):
                 self._show_status("RCON: " + ((r.get("reply") or "sent").splitlines() or ["sent"])[0][:200])
+        try:
+            from core import console_logs
+            console_logs.remember(self.manager.config_path.parent, server_id, cmd, "gui")
+        except Exception:
+            pass
         self._run_bg(None, lambda: self.manager.send_console_command(server_id, cmd, user="gui"),
                      on_done=done, on_error=lambda e: messagebox.showerror("Console error", str(e)))
 
@@ -866,6 +910,12 @@ class TofuApp(ServerFormMixin, SettingsDialogsMixin, ArkDialogsMixin, LegacyMods
 
     def show_error(self, title, msg, parent=None):
         messagebox.showerror(title, msg, parent=parent or self)
+
+    def ask_open_file(self, title, filetypes, parent=None):
+        return filedialog.askopenfilename(title=title, filetypes=filetypes, parent=parent or self)
+
+    def show_info(self, title, msg, parent=None):
+        messagebox.showinfo(title, msg, parent=parent or self)
 
     def open_folder(self, path):
         try:
@@ -893,17 +943,19 @@ class TofuApp(ServerFormMixin, SettingsDialogsMixin, ArkDialogsMixin, LegacyMods
     def _build_logs_tab(self, parent):
         toolbar = ctk.CTkFrame(parent, fg_color=THEME["bg_card"], corner_radius=8)
         toolbar.pack(fill="x", padx=10, pady=(10, 5))
-        ctk.CTkLabel(toolbar, text="Lines:", text_color=THEME["text_light"]).pack(
+        ctk.CTkLabel(toolbar, text="Show the last", text_color=THEME["text_light"]).pack(
             side="left", padx=(10, 5),
         )
-        self.log_lines_var = ctk.IntVar(value=100)
-        ttk.Combobox(
-            toolbar, textvariable=self.log_lines_var,
-            values=[50, 100, 250, 500, 1000, 5000], state="readonly", width=8,
-        ).pack(side="left", padx=(0, 10))
+        self.log_lines_var = ctk.StringVar(value="100")
+        # picking a size shows it straight away; same look as the rest of the window
+        ctk.CTkSegmentedButton(
+            toolbar, variable=self.log_lines_var, values=["50", "100", "250", "500", "1000", "5000"],
+            command=lambda _v: self.load_logs(),
+        ).pack(side="left", padx=(0, 5), pady=6)
+        ctk.CTkLabel(toolbar, text="lines", text_color=THEME["text_light"]).pack(side="left", padx=(0, 10))
         ctk.CTkButton(
-            toolbar, text="Refresh", command=self.load_logs,
-            fg_color=THEME["accent_blue"], width=70,
+            toolbar, text="Refresh", command=self.load_logs, fg_color="transparent", border_width=1,
+            border_color=THEME["border"], width=80,
         ).pack(side="left")
         self.log_text = tkst.ScrolledText(
             parent, wrap="word", bg=THEME["code_bg"], fg=THEME["code_fg"], font=("Cascadia Mono", 10),
@@ -963,8 +1015,9 @@ class TofuApp(ServerFormMixin, SettingsDialogsMixin, ArkDialogsMixin, LegacyMods
             import subprocess as _sp
             flags = _sp.DETACHED_PROCESS | _sp.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
             try:
-                cmd = 'ping -n 9 127.0.0.1 >nul & start "" "%s"' % sys.executable
-                _sp.Popen(["cmd", "/c", cmd] if os.name == "nt" else [sys.executable], cwd=str(APP_DIR),
+                from core.self_update import delayed_start_cmdline
+                cmd = delayed_start_cmdline(8, sys.executable)
+                _sp.Popen(cmd if os.name == "nt" else [sys.executable], cwd=str(APP_DIR),
                           creationflags=flags | (_sp.CREATE_NO_WINDOW if os.name == "nt" else 0))
             except Exception as e:
                 print("[WARN] could not reopen Tofu:", e)
@@ -989,6 +1042,12 @@ class TofuApp(ServerFormMixin, SettingsDialogsMixin, ArkDialogsMixin, LegacyMods
             agent = self.manager.agent_available()
         except Exception:
             agent = False
+        if statuses is not None and not agent:      # no Watchdog: this window keeps the PC awake itself
+            try:
+                from core import keep_awake
+                keep_awake.step(self.manager, statuses)
+            except Exception as e:
+                print("[WARN] keep the PC awake:", e)
         summary = None
         if statuses is not None and time.time() - self._summary_at > 10:
             try:
@@ -1004,6 +1063,9 @@ class TofuApp(ServerFormMixin, SettingsDialogsMixin, ArkDialogsMixin, LegacyMods
                 from core.history import record, sparklines, system_sample
                 if not agent:   # no agent: this window records the history itself
                     record(db, statuses, system_sample(statuses))
+                    if time.time() - getattr(self, "_metrics_cleaned_at", 0) > 6 * 3600:
+                        self._metrics_cleaned_at = time.time()      # and keeps it to two weeks, as the
+                        db.cleanup_old_metrics(86400 * 14)          # Watchdog does
                 sparks = sparklines(db, [s["id"] for s in statuses])
             except Exception as e:
                 print("[WARN] history:", e)
@@ -1047,18 +1109,59 @@ class TofuApp(ServerFormMixin, SettingsDialogsMixin, ArkDialogsMixin, LegacyMods
     STATE_LABELS = {
         "running": "Online", "starting": "Starting", "updating": "Updating",
         "stopping": "Stopping", "restarting": "Restarting", "crashed": "Crashed",
-        "stopped": "Offline",
+        "stopped": "Off", "restoring": "Restoring",
     }
 
     def refresh_servers(self):
+        """Read every server's status and show it. Usually that takes a moment and the list is
+        up to date when this returns. A server folder on a sleeping NAS or an unplugged drive
+        can make it take much longer: then the window carries on after REFRESH_WAIT and the
+        list updates when the answer comes (one slow read at a time, not one per click)."""
         if not hasattr(self, "server_tree"):
             return
+        slow = getattr(self, "_refresh_slow", None)
+        if slow is not None and slow.is_alive():
+            self._refresh_again = True          # read again once the slow one is done
+            return
+        box = {}
+
+        def work():
+            try:
+                box["statuses"] = self.manager.get_all_statuses()
+            except Exception as e:      # noqa: BLE001 - logged below
+                box["error"] = e
+        t = threading.Thread(target=work, daemon=True, name="refresh-servers")
+        t.start()
+        t.join(REFRESH_WAIT)
+        if not t.is_alive():
+            if "error" in box:
+                print("[WARN] refresh_servers:", box["error"])
+                return
+            self._apply_statuses(box["statuses"])
+            return
+        self._refresh_slow = t
+        self._refresh_again = False
+        self._show_status("Checking the servers' folders (a drive or network folder is slow to answer)...")
+
+        def later():
+            if t.is_alive():
+                self.after(200, later)
+                return
+            self._refresh_slow = None
+            self._take_refresh(box)
+            if getattr(self, "_refresh_again", False):
+                self._refresh_again = False
+                self.refresh_servers()
+        self.after(200, later)
+
+    def _take_refresh(self, box):
+        if "error" in box:
+            print("[WARN] refresh_servers:", box["error"])
+            return
         try:
-            statuses = self.manager.get_all_statuses()
+            self._apply_statuses(box["statuses"])
         except Exception as e:
             print("[WARN] refresh_servers:", e)
-            return
-        self._apply_statuses(statuses)
 
     def _apply_statuses(self, statuses, summary=None):
         self._statuses = statuses
@@ -1072,13 +1175,7 @@ class TofuApp(ServerFormMixin, SettingsDialogsMixin, ArkDialogsMixin, LegacyMods
 
     def _render_tree(self, statuses):
         tree = self.server_tree
-        groups = {}
-        for st in statuses:
-            groups.setdefault((st.get("folder") or "").strip(), []).append(st)
-        layout = []
-        for folder in sorted(groups.keys(), key=lambda f: (f == "", f.lower())):
-            fid = "folder::" + (folder if folder else "__ungrouped__")
-            layout.append((fid, folder or "Ungrouped", [st["id"] for st in groups[folder]]))
+        layout = tree_layout(statuses)
         current = [(fid, list(tree.get_children(fid))) for fid in tree.get_children("")]
         wanted = [(fid, ids) for fid, _label, ids in layout]
         if current != wanted:
@@ -1087,6 +1184,9 @@ class TofuApp(ServerFormMixin, SettingsDialogsMixin, ArkDialogsMixin, LegacyMods
             for item in tree.get_children(""):
                 tree.delete(item)
             for fid, label, ids in layout:
+                if not fid.startswith("folder::"):          # no folders in use: servers sit at the top
+                    tree.insert("", "end", iid=fid, text="", values=("",))
+                    continue
                 tree.insert("", "end", iid=fid, text=label, values=("",), open=opened.get(fid, True))
                 for sid in ids:
                     tree.insert(fid, "end", iid=sid, text="", values=("",))
@@ -1104,7 +1204,7 @@ class TofuApp(ServerFormMixin, SettingsDialogsMixin, ArkDialogsMixin, LegacyMods
         try:
             tree.tag_configure("running", foreground=THEME["status_online"])
             tree.tag_configure("crashed", foreground=THEME["danger"])
-            for t in ("starting", "updating", "stopping", "restarting"):
+            for t in ("starting", "updating", "stopping", "restarting", "restoring"):
                 tree.tag_configure(t, foreground=THEME["warning"])
         except Exception:
             pass
@@ -1125,6 +1225,8 @@ class TofuApp(ServerFormMixin, SettingsDialogsMixin, ArkDialogsMixin, LegacyMods
         try:
             self.mods_panel.set_server(sel, visible=self.tabview.get() == "Mods")
             self.history_panel.set_server(sel, visible=self.tabview.get() == "History")
+            if self.tabview.get() == "Logs":
+                self.load_logs()
             self.game_panel.set_server(sel, visible=self.tabview.get() == "Settings")
         except Exception:
             pass
@@ -1146,8 +1248,7 @@ class TofuApp(ServerFormMixin, SettingsDialogsMixin, ArkDialogsMixin, LegacyMods
         self.btn_restart.configure(state="disabled")
         self.btn_install.configure(state="disabled")
         self.btn_backup_sched.configure(state="disabled")
-        self.btn_restart_sched.configure(state="disabled")
-        self.btn_update_sched.configure(state="disabled")
+        self.btn_copy.configure(state="disabled")
         self.btn_remove.configure(state="disabled")
         try:
             self.game_panel.set_server(None)
@@ -1183,7 +1284,7 @@ class TofuApp(ServerFormMixin, SettingsDialogsMixin, ArkDialogsMixin, LegacyMods
         if why:
             extra.append(why)
         self.activity_label.configure(text="   \u00b7   ".join([x for x in [self._activity_text(status.get("id"))] + extra if x]))
-        busy = state in ("starting", "updating", "stopping", "restarting")
+        busy = state in ("starting", "updating", "stopping", "restarting", "restoring")
         if is_running and not busy:
             parts = ["Online"]
             if status.get("playerCount") is not None:
@@ -1205,19 +1306,19 @@ class TofuApp(ServerFormMixin, SettingsDialogsMixin, ArkDialogsMixin, LegacyMods
                 text="Crashed" + (" (exit code %s)" % code if code is not None else ""),
                 text_color=THEME["danger"])
         else:
-            self.status_indicator.configure(text="Offline", text_color=THEME["status_inactive"])
+            self.status_indicator.configure(text="Off", text_color=THEME["status_inactive"])
         self.btn_start.configure(state="disabled" if (is_running or busy) else "normal")
         self.btn_stop.configure(state="normal" if (is_running or state in ("updating", "restarting")) else "disabled")
         self.btn_restart.configure(state="normal" if is_running and not busy else "disabled")
-        self.live_console.set_console_enabled(bool(status.get("consoleAvailable")))
+        self.live_console.set_console_enabled(bool(status.get("consoleAvailable")), running=is_running,
+                                              why=status.get("consoleHint") or "")
         srv = self.manager.get_server(status.get("id")) or {}
         from core import game_installers as _gi
         self.btn_install.configure(state="normal" if _gi.kind(srv) in ("steam", "vintage-story", "minecraft", "hytale")
                                    and not is_running else "disabled")
         self.btn_backup_sched.configure(state="normal")
-        self.btn_restart_sched.configure(state="normal")
-        self.btn_update_sched.configure(state="normal" if srv.get("appId") else "disabled")
         self.btn_remove.configure(state="normal" if not is_running else "disabled")
+        self.btn_copy.configure(state="normal" if not is_running and not srv.get("clusterId") else "disabled")
         self._update_context_buttons(srv)
 
     def _update_context_buttons(self, srv):
@@ -1259,7 +1360,7 @@ class TofuApp(ServerFormMixin, SettingsDialogsMixin, ArkDialogsMixin, LegacyMods
         if not self.selected_server_id:
             return
         try:
-            lines_count = max(10, min(5000, self.log_lines_var.get()))
+            lines_count = max(10, min(5000, int(self.log_lines_var.get())))
         except Exception:
             lines_count = 200
         sid = self.selected_server_id
@@ -1269,7 +1370,8 @@ class TofuApp(ServerFormMixin, SettingsDialogsMixin, ArkDialogsMixin, LegacyMods
                 return
             self.log_text.config(state="normal")
             self.log_text.delete(1.0, "end")
-            self.log_text.insert("end", "\n".join(entries) + ("\n" if entries else ""))   # one insert, not thousands
+            self.log_text.insert("end", "\n".join(entries) + "\n" if entries else
+                                 "Nothing logged for this server yet - its log fills in once it has run.\n")   # one insert, not thousands
             self.log_text.config(state="disabled")
             self.log_text.see("end")
 
@@ -1630,6 +1732,13 @@ class TofuApp(ServerFormMixin, SettingsDialogsMixin, ArkDialogsMixin, LegacyMods
                          "Firewall rules added for " + name if r else
                          "Could not confirm the firewall rules - check Windows Firewall settings"))
 
+    def copy_selected(self):
+        if not self.selected_server_id:
+            messagebox.showwarning("No server selected", "Select a server first.")
+            return
+        from ui.copy_server_window import open_copy_server
+        open_copy_server(self, THEME, self.selected_server_id)
+
     def remove_selected(self):
         if not self.selected_server_id:
             messagebox.showwarning("No server selected", "Select a server first.")
@@ -1647,6 +1756,10 @@ class TofuApp(ServerFormMixin, SettingsDialogsMixin, ArkDialogsMixin, LegacyMods
         if self.manager.is_running(self.selected_server_id):
             messagebox.showwarning("Server is running",
                                    "Stop '" + srv.get("name", "server") + "' before removing it.")
+            return
+        why = self.manager.removal_blocker(self.selected_server_id)
+        if why:
+            messagebox.showwarning("Remove Server", why)
             return
         servers = [s for s in self.manager.load_servers()
                    if s["id"] != self.selected_server_id]
@@ -1680,11 +1793,7 @@ class TofuApp(ServerFormMixin, SettingsDialogsMixin, ArkDialogsMixin, LegacyMods
         try:
             if not getattr(self, "activity_tracker", None):
                 return ""
-            summary = self.activity_tracker.get_activity_summary(server_id)
-            inactive = summary.get("consecutive_inactive_days", 0)
-            if inactive <= 0:
-                return "Active recently"
-            return "Idle " + str(inactive) + " day" + ("s" if inactive != 1 else "")
+            return activity_text(self.activity_tracker.get_activity_summary(server_id))
         except Exception:
             return ""
 
@@ -1854,19 +1963,19 @@ class TofuApp(ServerFormMixin, SettingsDialogsMixin, ArkDialogsMixin, LegacyMods
         except Exception:
             dlg.geometry(str(width) + "x" + str(height))
         if fit:
-            self.after(0, lambda: self._fit_dialog(dlg, width))
+            self.after(0, lambda: self._fit_dialog(dlg, width, height))
 
-    def _fit_dialog(self, dlg, min_width):
+    def _fit_dialog(self, dlg, min_width, height=0):
         try:
             if not dlg.winfo_exists():
                 return
             dlg.update_idletasks()
-            req_w = dlg.winfo_reqwidth()
-            req_h = dlg.winfo_reqheight()
-            w = max(req_w + 44, int(min_width))
-            h = max(req_h + 28, 220)
-            w = min(w, dlg.winfo_screenwidth() - 40)
-            h = min(h, dlg.winfo_screenheight() - 100)
+
+            def scrolls(w):
+                return any(isinstance(c, ctk.CTkScrollableFrame) or scrolls(c) for c in w.winfo_children())
+            from core.window_fit import fit_size
+            w, h = fit_size(dlg.winfo_reqwidth(), dlg.winfo_reqheight(), min_width, height, scrolls(dlg),
+                            dlg.winfo_screenwidth(), dlg.winfo_screenheight())
             x = max(self.winfo_rootx() + (self.winfo_width() - w) // 2, 0)
             y = max(self.winfo_rooty() + (self.winfo_height() - h) // 2, 0)
             dlg.geometry(str(w) + "x" + str(h) + "+" + str(x) + "+" + str(y))
@@ -1898,6 +2007,8 @@ class TofuApp(ServerFormMixin, SettingsDialogsMixin, ArkDialogsMixin, LegacyMods
                 self._show_status("Updating " + name + " (SteamCMD) - it starts when the update finishes")
             elif status in ("already_running", "already_starting"):
                 self._show_status(name + " is already running")
+            elif status == "cancelled":
+                self._show_status(name + " wasn't started: Stop was pressed while it was getting ready")
             else:
                 self._show_status("Started " + name + " (PID " + str(result.get("pid")) + ")")
             self._monitor_startup(sid)
@@ -1962,31 +2073,58 @@ class TofuApp(ServerFormMixin, SettingsDialogsMixin, ArkDialogsMixin, LegacyMods
         if not self.selected_server_id:
             messagebox.showwarning("No server selected", "Select a server first.")
             return
-        backups = self.manager.list_server_backups(self.selected_server_id, include_mirror=True)
+        sid = self.selected_server_id
+        from core import backup_check
+
+        def load():
+            # the second backup folder can be a NAS that takes seconds to wake: off the window thread
+            mirror = self.manager._mirror_backups(sid)
+            return (mirror, self.manager.list_server_backups(sid, mirror_list=mirror),
+                    backup_check.summary(self.manager, sid))
+        self._run_bg("Looking for backups of " + self._server_name(sid) + "...", load,
+                     on_done=lambda r: self._restore_pick(sid, *r),
+                     on_error=lambda e: messagebox.showerror("Restore", "Couldn't list the backups: %s" % e))
+
+    def _restore_pick(self, sid, mirror, backups, chk):
         initial_dir = str(Path(backups[0]["path"]).parent) if backups else ""
         if not backups:
             messagebox.showinfo("No Backups", "No backups found for this server yet.")
             return
         from ui.restore_dialog import pick_backup
-        from core import backup_check
-        chk = backup_check.summary(self.manager, self.selected_server_id)
-        choice = pick_backup(self, THEME, backups, chk, initial_dir)
+        from core import backup_notes
+        manage = {"keep": lambda n, k: backup_notes.set_note(self.manager, sid, n, keep=k, user="desktop"),
+                  "note": lambda n, v: backup_notes.set_note(self.manager, sid, n, note=v, user="desktop"),
+                  "delete": lambda n: backup_notes.delete(self.manager, sid, n, user="desktop"),
+                  "reload": lambda: self.manager.list_server_backups(sid, mirror_list=mirror)}
+        choice = pick_backup(self, THEME, backups, chk, initial_dir, manage)
         if not choice:
             return
         if not messagebox.askyesno(
             "Restore Backup",
-            "Restore this backup into the server directory?\n\n"
-            "This overwrites save/config files (a safety backup is made first)."):
+            "Restore this backup?\n\n"
+            "The world goes back to exactly how it was then: its files are put back, and world "
+            "files made since are removed. Tofu backs up the current world first, so you can undo "
+            "this by restoring that safety backup."):
             return
-        try:
-            r = self.manager.restore_server_world(self.selected_server_id, choice)
-            self.refresh_servers()
+        def done(r):
+            self._restoring.discard(sid)
             msg = "Restored " + str(r["restored"]) + " file(s)."
+            if r.get("removed"):
+                msg += "\nRemoved " + str(r["removed"]) + " world file(s) made after the backup."
             if r.get("pre_backup"):
                 msg += "\nSafety backup: " + r["pre_backup"]
             messagebox.showinfo("Restore Complete", msg)
-        except Exception as e:
+
+        def failed(e):
+            self._restoring.discard(sid)
             messagebox.showerror("Restore Failed", str(e))
+        # a big world takes minutes (a safety backup, then the files): off the window's thread, so
+        # the window doesn't hang and get closed in the middle of it
+        if not hasattr(self, "_restoring"):
+            self._restoring = set()
+        self._restoring.add(sid)
+        self._run_bg("Restoring " + self._server_name(sid) + " - this can take a few minutes...",
+                     lambda: self.manager.restore_server_world(sid, choice), on_done=done, on_error=failed)
 
     def export_profile(self):
         if not self.selected_server_id:

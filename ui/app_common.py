@@ -100,3 +100,11 @@ def load_image(name, size=(24, 24)):
     img = Image.open(path).convert("RGBA")
     img = img.resize(size, Image.LANCZOS)
     return ctk.CTkImage(light_image=img, dark_image=img, size=size)
+
+
+# Hints in empty boxes (customtkinter hides them on boxes tied to a variable)
+try:
+    from ui.entry_hints import install as _install_entry_hints
+    _install_entry_hints()
+except Exception as _e:      # never stop the app over a hint
+    print("[WARN] entry hints:", _e)

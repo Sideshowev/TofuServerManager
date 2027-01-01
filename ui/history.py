@@ -101,18 +101,22 @@ class Chart(tk.Canvas):
         t = self.t
         l, tp, r, b = self._geom()
         muted, grid, ink = t["text_muted"], t["border"], t["text_light"]
-        self.create_text(l - 44, 4, text=self.title, anchor="nw", fill=ink, font=("Segoe UI Semibold", 11))
+        # the title sits over the plot, clear of the value labels down the left side
+        self.create_text(l, 4, text=self.title, anchor="nw", fill=ink, font=("Segoe UI Semibold", 11))
         top = self._top()
-        for frac in (0, 0.5, 1):
+        vals = [p for p in self.points if p[1] is not None]
+        # with no data, value lines and labels would only cross out the message: draw the baseline alone
+        for frac in ((0, 0.5, 1) if vals else (0,)):
             y = b - frac * (b - tp)
             self.create_line(l, y, r, y, fill=grid, width=1)
-            self.create_text(l - 6, y, text=self.fmt(top * frac), anchor="e", fill=muted, font=("Segoe UI", 9))
+            if vals:
+                self.create_text(l - 6, y, text=self.fmt(top * frac), anchor="e", fill=muted,
+                                 font=("Segoe UI", 9))
         for frac, anchor in ((0, "nw"), (0.5, "n"), (1, "ne")):
             ts = self.since + frac * (self.until - self.since)
             fmt = "%a %H:%M" if self.until - self.since > 86400 else "%H:%M"
             self.create_text(l + frac * (r - l), b + 5, text=time.strftime(fmt, time.localtime(ts)),
                              anchor=anchor, fill=muted, font=("Segoe UI", 9))
-        vals = [p for p in self.points if p[1] is not None]
         if not vals:
             self.create_text((l + r) / 2, (tp + b) / 2, text=getattr(self, "note", "") or "No data yet",
                              fill=muted, font=("Segoe UI", 10))

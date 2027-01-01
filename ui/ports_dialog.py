@@ -70,6 +70,8 @@ def open_ports_dialog(app, theme):
     body.pack(fill="both", expand=True, padx=16, pady=6)
     btns = ctk.CTkFrame(dlg, fg_color="transparent")
     btns.pack(fill="x", padx=16, pady=(4, 14))
+    from core.window_fit import keep_on_screen
+    keep_on_screen(body, btns)
     state = {"data": None}
 
     def clear(frame):

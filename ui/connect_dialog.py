@@ -148,5 +148,7 @@ def open_connect_dialog(app, theme, server_id):
         open_connect_dialog(app, theme, server_id)
     row = ctk.CTkFrame(dlg, fg_color="transparent")
     row.pack(pady=(0, 12))
+    from core.window_fit import keep_on_screen
+    keep_on_screen(body, row)
     ctk.CTkButton(row, text="Check again", width=110, fg_color=t["border"], command=again).pack(side="left", padx=4)
     ctk.CTkButton(row, text="Close", width=90, command=dlg.destroy).pack(side="left", padx=4)

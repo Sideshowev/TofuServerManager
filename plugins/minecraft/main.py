@@ -34,10 +34,40 @@ class MinecraftPlugin(ManagedServerPlugin):
         except Exception:
             return False
 
+    SAVE_WAIT = 30
+
     def pre_backup(self, srv: Dict[str, Any]) -> None:
+        """Pause autosave and write everything to disk, so the zip never catches a region file
+        halfway through being saved. post_backup always turns autosave back on."""
         mgr = self.manager
-        if mgr and mgr.is_running(srv["id"]) and self._send(srv, "save-all flush"):
+        if not (mgr and mgr.is_running(srv["id"])):
+            return
+        log = os.path.join(srv.get("directory") or "", "logs", "latest.log")
+        try:
+            start = os.path.getsize(log)
+        except OSError:
+            start = None
+        self._send(srv, "save-off")
+        if not self._send(srv, "save-all flush"):
+            return
+        if start is None:
             time.sleep(5)
+            return
+        deadline = time.time() + self.SAVE_WAIT     # big worlds take a while: wait for the game to say so
+        while time.time() < deadline:
+            try:
+                with open(log, "rb") as f:
+                    f.seek(start if os.path.getsize(log) >= start else 0)   # a new latest.log started
+                    if b"Saved the game" in f.read():
+                        return
+            except OSError:
+                pass
+            time.sleep(0.5)
+
+    def post_backup(self, srv: Dict[str, Any]) -> None:
+        mgr = self.manager
+        if mgr and mgr.is_running(srv["id"]):
+            self._send(srv, "save-on")
 
     def save_paths(self, srv: Dict[str, Any]) -> List[str]:
         d = srv.get("directory") or ""
@@ -54,7 +84,7 @@ class MinecraftPlugin(ManagedServerPlugin):
         return self._send(srv, "say " + message.replace("\n", " "))
 
     def query_players(self, srv: Dict[str, Any]):
-        res = mc.ping("127.0.0.1", mc.game_port(srv), timeout=1.5)
+        res = mc.ping(mc.local_address(srv), mc.game_port(srv), timeout=1.5)
         if not res or res.get("count") is None:
             return None
         return {"count": res["count"], "max": res.get("max"), "names": res.get("names")}

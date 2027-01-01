@@ -101,8 +101,39 @@ def anyone_playing(mgr) -> bool:
         return True
 
 
+def busy_with(mgr) -> Optional[str]:
+    """What Tofu is in the middle of (a game update, a restart, a restore, a copy, a scheduled
+    task), or None. Switching to a new Tofu build then would cut it off halfway."""
+    try:
+        for s in mgr.load_servers():
+            state = mgr._busy_state(s["id"])
+            if state:
+                return "%s is %s" % (s.get("name") or s["id"], state)
+    except Exception:
+        return "can't tell"
+    try:
+        from core import server_copy
+        if any((j or {}).get("state") == "copying" for j in server_copy.JOBS.values()):
+            return "a server is being copied"
+    except Exception:
+        pass
+    try:
+        from core import schedule_runner
+        if any(lock.locked() for lock in list(schedule_runner._locks.values())):
+            return "a scheduled task is running"
+    except Exception:
+        pass
+    try:
+        from core import ark_cluster
+        if any((j or {}).get("state") == "working" for j in ark_cluster.POWER.values()):
+            return "an ARK cluster is restarting"
+    except Exception:
+        pass
+    return None
+
+
 def idle_enough(mgr) -> bool:
-    return not anyone_playing(mgr) and not console_servers(mgr)
+    return not anyone_playing(mgr) and not console_servers(mgr) and not busy_with(mgr)
 
 
 def fmt_time(ts) -> str:
@@ -112,6 +143,17 @@ def fmt_time(ts) -> str:
         return "?"
 
 
+def delayed_start_cmdline(seconds: int, exe: str, args=()) -> str:
+    """The Windows command line that waits a few seconds and then starts ``exe``.
+
+    It has to be one ready-made string: handing cmd.exe a list makes Python escape the
+    quotes as \\" (the C runtime's rule), which cmd doesn't understand, so ``start``
+    got a mangled program name and the new copy never started."""
+    tail = "".join(" " + a for a in args)
+    inner = 'ping -n %d 127.0.0.1 >nul & start "" "%s"%s' % (int(seconds) + 1, exe, tail)
+    return 'cmd.exe /d /s /c "%s"' % inner
+
+
 def restart_agent(base_dir) -> bool:
     """Launch a fresh agent from the (new) exe a few seconds from now, detached, so
     it starts after this one has let go of its ports."""
@@ -119,12 +161,12 @@ def restart_agent(base_dir) -> bool:
     if not exe:
         return False
     if os.name == "nt":
-        cmd = 'ping -n 6 127.0.0.1 >nul & start "" "%s" --agent' % exe
+        cmd = delayed_start_cmdline(5, exe, ("--agent", "--after-update"))
         flags = subprocess.CREATE_NO_WINDOW | subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
-        subprocess.Popen(["cmd", "/c", cmd], cwd=str(base_dir), creationflags=flags, stdin=subprocess.DEVNULL,
+        subprocess.Popen(cmd, cwd=str(base_dir), creationflags=flags, stdin=subprocess.DEVNULL,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
     else:
-        subprocess.Popen(["sh", "-c", 'sleep 5; "%s" --agent' % exe], cwd=str(base_dir),
+        subprocess.Popen(["sh", "-c", 'sleep 5; "%s" --agent --after-update' % exe], cwd=str(base_dir),
                          start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL)
     return True

@@ -33,7 +33,9 @@ _NO_PROGRAM = ("Tofu's test installed it but couldn't find its server program - 
 _LINUX_ONLY = "Steam gave Tofu only the Linux version of this server, which can't run on Windows."
 _CRASHED = "It stopped right after starting in Tofu's test, and it isn't known why yet - it may not work."
 KNOWN_ISSUES = {
-    "ASKA": _CRASHED, "Military Conflict: Vietnam": _CRASHED, "Out of Reach": _CRASHED, "Sunkenland": _CRASHED,
+    "ASKA": "It needs a Steam game server token before it will start (likely why it stopped in Tofu's test) - "
+            "Tofu tells you where to get one.",
+    "Military Conflict: Vietnam": _CRASHED, "Out of Reach": _CRASHED, "Sunkenland": _CRASHED,
     "Synergy": "It stopped right after starting in Tofu's test - it seems to need Half-Life 2 files the "
                "server download doesn't include.",
     "BlazeRush": "It needs the Steam app running on this PC - it isn't a true stand-alone server.",
@@ -41,8 +43,7 @@ KNOWN_ISSUES = {
     "Don't Starve Together": "It needs a server token from your Klei account - Tofu tells you where to get it.",
     "Risk of Rain 2": "Steam gave no game files in Tofu's test - it may need a Steam account that owns the game.",
     "D.I.P.R.I.P.": _NO_PROGRAM,
-    "Pavlov": "Steam has no Windows version of this server - it only runs on Linux.",
-    "The Front": _LINUX_ONLY, "Astro Colony": _LINUX_ONLY,
+    # The Front and Astro Colony were on their Linux-only app ids; now on the Windows ones (Round 133)
     "Nuclear Dawn": "Steam gave no game files in Tofu's test - it may need a Steam account that owns the game.",
 }
 
@@ -64,8 +65,11 @@ def level(preset: dict) -> str:
         return "full"
     if app and (app in quick_settings.GAMES or app in config_forms.KNOWN_FILES):
         return "full"
-    exe = str(preset.get("executable") or "").replace("\\", "/").rsplit("/", 1)[-1].lower()
-    if exe in ("srcds.exe", "srcds_win64.exe", "cs2.exe"):     # Source engine: handled as a family
+    exe = quick_settings._exe_name(preset)
+    if not app and exe in quick_settings.EXE_KEYS:      # e.g. Minecraft Bedrock, Terraria's own zip
+        return "full"
+    from core.game_defaults import SRCDS_EXES
+    if exe in SRCDS_EXES + ("cs2.exe",):                       # Source engine: handled as a family
         return "full"
     try:
         from core.game_defaults import required

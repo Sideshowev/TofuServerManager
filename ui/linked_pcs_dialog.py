@@ -92,9 +92,11 @@ def open_linked_pcs_dialog(app, theme):
             "starts answering" if on_var.get() else "stops answering"))
 
     def fw():
-        from core.hosting import run_elevated
-        ok = run_elevated(LP.firewall_commands(LP.host_config(mgr)["port"]))
-        app._show_status("Firewall rule added" if ok else "Windows didn't add the firewall rule (prompt declined?)")
+        from core.hosting import open_firewall, FIREWALL_TEXT
+        cmds = LP.firewall_commands(LP.host_config(mgr)["port"])
+        app._run_bg("Opening Windows Firewall for linked PCs...",
+                    lambda: open_firewall(cmds, LP.FIREWALL_RULE),
+                    on_done=lambda state: app._show_status(FIREWALL_TEXT[state] % "linked PCs"))
 
     def rotate():
         LP.new_key(mgr)
@@ -195,6 +197,9 @@ def open_linked_pcs_dialog(app, theme):
             app._poll_linked_pcs()
     ctk.CTkButton(row, text="Add", width=70, fg_color=t["accent_blue"], command=add).pack(side="left")
 
-    ctk.CTkButton(dlg, text="Close", fg_color="transparent", border_width=1, border_color=t["border"],
-                  command=dlg.destroy).pack(side="right", padx=16, pady=(0, 14))
+    close_btn = ctk.CTkButton(dlg, text="Close", fg_color="transparent", border_width=1, border_color=t["border"],
+                              command=dlg.destroy)
+    close_btn.pack(anchor="e", padx=16, pady=(0, 14))
+    from core.window_fit import keep_on_screen
+    keep_on_screen(body, close_btn)
     return dlg

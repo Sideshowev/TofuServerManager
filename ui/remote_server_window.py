@@ -51,6 +51,8 @@ class RemoteServerWindow(ctk.CTkToplevel):
         self.msg = ctk.CTkLabel(self, text="", anchor="w", justify="left", wraplength=700,
                                 text_color=t["text_muted"])
         self.msg.pack(fill="x", padx=18, pady=(0, 10))
+        from core.window_fit import keep_on_screen
+        keep_on_screen(self.console, row, self.msg)
         self.protocol("WM_DELETE_WINDOW", self._close)
         self._status()
         self._logs()

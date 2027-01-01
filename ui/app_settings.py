@@ -2,6 +2,7 @@
 # flake8: noqa
 import json
 import time
+import threading
 
 import customtkinter as ctk
 import tkinter.messagebox as messagebox
@@ -12,89 +13,309 @@ from ui.app_common import BASE_DIR, ACCENTS, THEME
 
 class SettingsDialogsMixin:
     def show_settings_dialog(self):
+        """Tofu's own settings, on five pages (General, Backups, Keep running, Discord &
+        other PCs, Look) instead of one long list. Save checks every number first and
+        says which box is wrong rather than quietly keeping the old value."""
+        from core import settings_form
         dlg = ctk.CTkToplevel(self)
         dlg.title("Settings")
-        dlg.geometry("620x580")
+        dlg.geometry("760x640")
         dlg.grab_set()
         dlg.transient(self)
-        self.center_window(dlg, 620, 580, fit=False)
-        form = ctk.CTkScrollableFrame(dlg, fg_color=THEME["bg_card"], corner_radius=10)
-        form.pack(fill="both", expand=True, padx=20, pady=(20, 0))
+        self.center_window(dlg, 760, 640, fit=False)
+        T = THEME
+        get = self.manager.get_setting
 
-        install_var = ctk.StringVar(
-            value=self.manager.get_setting("default_install_dir", "") or "")
-        steamcmd_var = ctk.StringVar(
-            value=self.manager.get_setting("steamcmd_path", "") or "")
-        user_var = ctk.StringVar(
-            value=self.manager.get_setting("steam_username", "") or "")
-        pass_var = ctk.StringVar(
-            value=self.manager.get_setting("steam_password", "") or "")
+        head = ctk.CTkFrame(dlg, fg_color="transparent")
+        head.pack(fill="x", padx=20, pady=(16, 8))
+        ctk.CTkLabel(head, text="Settings", font=("Bahnschrift SemiBold", 18, "bold"),
+                     text_color=T["text_light"]).pack(side="left")
+        page_var = ctk.StringVar(value=settings_form.PAGES[0])
+        pages = {}
+        for name in settings_form.PAGES:
+            pages[name] = ctk.CTkScrollableFrame(dlg, fg_color=T["bg_card"], corner_radius=10)
 
-        def field(label, var, ph=""):
-            ctk.CTkLabel(
-                form, text=label, anchor="w", text_color=THEME["text_light"],
-            ).pack(fill="x", padx=10, pady=(10, 0))
-            ctk.CTkEntry(form, textvariable=var, placeholder_text=ph).pack(
-                fill="x", padx=10, pady=(0, 4),
-            )
+        def show_page(name):
+            page_var.set(name)
+            for n, f in pages.items():
+                if n == name:
+                    f.pack(fill="both", expand=True, padx=20, pady=(0, 0))
+                else:
+                    f.pack_forget()
+        ctk.CTkSegmentedButton(dlg, values=list(settings_form.PAGES), variable=page_var, command=show_page,
+                               selected_color=T["accent_blue"], selected_hover_color=T["accent_blue"]).pack(
+            fill="x", padx=20, pady=(0, 10))
 
-        ctk.CTkLabel(
-            form, text="Settings", font=("Bahnschrift SemiBold", 18, "bold"),
-        ).pack(pady=(15, 5))
-        field("Default install parent folder", install_var, "e.g. D:/GameServers")
-        field("SteamCMD path (blank = auto-detect)", steamcmd_var,
-              "Full path to steamcmd.exe")
+        def heading(page, text, note=None):
+            ctk.CTkLabel(page, text=text, anchor="w", text_color=T["text_light"],
+                         font=("Bahnschrift SemiBold", 13, "bold")).pack(fill="x", padx=12, pady=(14, 0))
+            if note:
+                ctk.CTkLabel(page, text=note, anchor="w", justify="left", wraplength=640,
+                             text_color=T["text_muted"]).pack(fill="x", padx=12, pady=(2, 0))
 
-        ctk.CTkLabel(
-            form, text="Steam login (for games that require a purchase)",
-            anchor="w", text_color=THEME["text_light"],
-        ).pack(fill="x", padx=10, pady=(16, 0))
-        field("Steam username (blank = anonymous)", user_var)
-        field("Steam password", pass_var)
-        ctk.CTkLabel(
-            form,
-            text="Leave blank to use anonymous login (works for most games). "
-            "For account login use a dedicated Steam account; Steam Guard "
-            "may prompt once on first login.",
-            anchor="w", justify="left", wraplength=560,
-            text_color=THEME["text_muted"],
-        ).pack(fill="x", padx=10, pady=(4, 6))
-        startup_var = ctk.BooleanVar(value=self.is_run_at_startup())
+        def entry(page, label, var, ph="", width=None, show=None):
+            ctk.CTkLabel(page, text=label, anchor="w", text_color=T["text_light"]).pack(
+                fill="x", padx=12, pady=(10, 2))
+            row = ctk.CTkFrame(page, fg_color="transparent")
+            row.pack(fill="x", padx=12)
+            kw = {"width": width} if width else {}
+            e = ctk.CTkEntry(row, textvariable=var, placeholder_text=ph, show=show, **kw)
+            e.pack(side="left", fill="x" if not width else None, expand=not width)
+            return row, e
+
+        def link_button(page, text, command, note=None):
+            ctk.CTkButton(page, text=text, command=command, fg_color="transparent", border_width=1,
+                          border_color=T["border"], text_color=T["text_light"], anchor="w").pack(
+                anchor="w", padx=12, pady=(8, 0))
+            if note:
+                ctk.CTkLabel(page, text=note, anchor="w", justify="left", wraplength=640,
+                             text_color=T["text_muted"]).pack(fill="x", padx=12, pady=(2, 0))
+
+        # ---- General ----
+        g = pages["General"]
+        install_var = ctk.StringVar(value=get("default_install_dir", "") or "")
+        steamcmd_var = ctk.StringVar(value=get("steamcmd_path", "") or "")
+        user_var = ctk.StringVar(value=get("steam_username", "") or "")
+        pass_var = ctk.StringVar(value=get("steam_password", "") or "")
+
+        def browse_install():
+            chosen = filedialog.askdirectory(title="Default install folder")
+            if chosen:
+                install_var.set(chosen)
+
+        def browse_steamcmd():
+            chosen = filedialog.askopenfilename(title="Select steamcmd.exe", filetypes=[("steamcmd.exe", "*.exe")])
+            if chosen:
+                steamcmd_var.set(chosen)
+        heading(g, "Where games go")
+        row, _e = entry(g, "New servers are installed in", install_var, "e.g. D:/GameServers")
+        ctk.CTkButton(row, text="Browse", width=80, fg_color=T["border"], command=browse_install).pack(
+            side="left", padx=(6, 0))
+        row, _e = entry(g, "SteamCMD (leave empty and Tofu finds or downloads it)", steamcmd_var,
+                        "Full path to steamcmd.exe")
+        ctk.CTkButton(row, text="Browse", width=80, fg_color=T["border"], command=browse_steamcmd).pack(
+            side="left", padx=(6, 0))
+        heading(g, "Steam login", "Only for games you have to buy. Leave both empty for anonymous login, which "
+                "works for most games. Use a separate Steam account; Steam Guard may ask once the first time.")
+        entry(g, "Steam username", user_var, "empty = anonymous")
+        row, pass_entry = entry(g, "Steam password", pass_var, "empty = anonymous", show="\u2022")
+        show_pass = ctk.BooleanVar(value=False)
+        ctk.CTkCheckBox(row, text="Show", variable=show_pass, width=60, fg_color=T["accent_blue"],
+                        command=lambda: pass_entry.configure(show="" if show_pass.get() else "\u2022")).pack(
+            side="left", padx=(8, 0))
+        heading(g, "Help")
+        link_button(g, "Run the setup walkthrough again...", lambda: (dlg.destroy(), self.show_first_run()))
+        link_button(g, "Save diagnostics...", self.save_diagnostics,
+                    "A zip to share when something goes wrong. Passwords are removed.")
+        from core.version import VERSION
+        link_button(g, "Check for updates", lambda: self._check_new_version(force=True),
+                    "You have Tofu %s." % VERSION)
+
+        # ---- Backups ----
+        b = pages["Backups"]
+        keep_var = ctk.StringVar(value=str(get("backup_keep", 10)))
+        pre_update_var = ctk.BooleanVar(value=get("backup_before_update", True) is not False)
+        reserve_var = ctk.StringVar(value=str(get("backup_min_free_gb", 2)))
+        mirror_var = ctk.StringVar(value=str(get("backup_mirror_dir", "") or ""))
+        heading(b, "Backups")
+        entry(b, "Backups to keep per server (older ones are deleted)", keep_var, "10", width=120)
+        daily_var = ctk.StringVar(value=str(get("backup_keep_daily", 0) or 0))
+        weekly_var = ctk.StringVar(value=str(get("backup_keep_weekly", 0) or 0))
+        monthly_var = ctk.StringVar(value=str(get("backup_keep_monthly", 0) or 0))
+        max_gb_var = ctk.StringVar(value=str(get("backup_max_gb", 0) or 0))
+        heading(b, "Older backups", "Besides the newest ones, also keep one backup a day, a week and a month "
+                "going back, so you can return to last week or last month. 0 = off.")
+        entry(b, "Also keep one a day for this many days", daily_var, "0", width=120)
+        entry(b, "Also keep one a week for this many weeks", weekly_var, "0", width=120)
+        entry(b, "Also keep one a month for this many months", monthly_var, "0", width=120)
+        entry(b, "Use at most this much space per server (GB; oldest go first, 0 = no limit)", max_gb_var, "0",
+              width=120)
         ctk.CTkCheckBox(
-            form, text="Start the Watchdog when I sign in to Windows",
-            variable=startup_var, fg_color=THEME["accent_blue"],
-        ).pack(fill="x", padx=10, pady=(14, 4))
-        ctk.CTkButton(
-            form, text="Nightly restart & start at boot...", fg_color=THEME["border"],
-            command=lambda: (dlg.destroy(), self.show_nightly_dialog()),
-        ).pack(anchor="w", padx=10, pady=(4, 4))
-        ctk.CTkButton(
-            form, text="PC-down alerts (Discord message when the server PC stops answering)...", fg_color=THEME["border"],
-            command=lambda: (dlg.destroy(), self.show_watchdog_dialog()),
-        ).pack(anchor="w", padx=10, pady=(0, 4))
-        ctk.CTkButton(
-            form, text="Save diagnostics (a zip to share when something goes wrong - passwords removed)...",
-            fg_color=THEME["border"], command=self.save_diagnostics,
-        ).pack(anchor="w", padx=10, pady=(0, 4))
-        ctk.CTkLabel(
-            form, text="Restart the server PC every night, bring back the servers people use, and start "
-            "Tofu when the PC turns on (no sign-in needed).",
-            anchor="w", justify="left", wraplength=560, text_color=THEME["text_muted"],
-        ).pack(fill="x", padx=10, pady=(0, 6))
+            b, text="Back up the world before every game update (so a bad update can be rolled back)",
+            variable=pre_update_var, fg_color=T["accent_blue"],
+        ).pack(anchor="w", padx=12, pady=(12, 0))
+        entry(b, "Skip a backup rather than leave less than this much free space (GB) - the game servers "
+                 "need room to save", reserve_var, "2", width=120)
+        heading(b, "Second copy", "Copy every backup to another drive or a network folder too, so a dead "
+                "drive doesn't take the backups with it. Leave empty for no second copy.")
+        mrow, _e = entry(b, "Also copy every backup to", mirror_var, "e.g. E:/Tofu backups or \\\\NAS\\backups")
 
-        # ---- Appearance ----
-        ctk.CTkLabel(
-            form, text="Appearance", anchor="w", justify="left",
-            text_color=THEME["text_light"], font=("Bahnschrift SemiBold", 13, "bold"),
-        ).pack(fill="x", padx=10, pady=(16, 2))
-        accent_var = ctk.StringVar(value=self.manager.get_setting("theme_accent", "gold") or "gold")
-        mode_var = ctk.StringVar(value=self.manager.get_setting("appearance_mode", "dark") or "dark")
+        def browse_mirror():
+            chosen = filedialog.askdirectory(title="Second backup folder")
+            if chosen:
+                mirror_var.set(chosen)
+        ctk.CTkButton(mrow, text="Browse", width=80, fg_color=T["border"], command=browse_mirror).pack(
+            side="left", padx=(6, 0))
+        from core import backup_mirror
+        ms = self.manager.mirror_status() or {}
+        mirror_lbl = ctk.CTkLabel(
+            b, anchor="w", justify="left", wraplength=640,
+            text_color=T["danger"] if (ms.get("waiting") or ms.get("ok") is False) else T["text_muted"],
+            text=backup_mirror.text(ms))
+        mirror_lbl.pack(fill="x", padx=12, pady=(4, 0))
 
-        ctk.CTkLabel(
-            form, text="Accent color", anchor="w", text_color=THEME["text_muted"],
-        ).pack(fill="x", padx=10, pady=(4, 2))
-        swatch_row = ctk.CTkFrame(form, fg_color="transparent")
-        swatch_row.pack(fill="x", padx=10, pady=(0, 2))
+        def copy_missed():
+            mirror_lbl.configure(text="Copying the missed backups…", text_color=T["text_muted"])
+
+            def work():
+                try:
+                    r = backup_mirror.catch_up(self.manager, log=lambda *a: None)
+                    msg = (("Copied %d, %d still waiting" % (r["copied"], r["left"])
+                            + (": " + str(r["error"]) if r.get("error") else "")) if r.get("left")
+                           else "Copied %d - every backup is in the second folder" % r["copied"])
+                    bad = bool(r.get("left"))
+                except Exception as e:
+                    msg, bad = "Couldn't copy: %s" % e, True
+                try:
+                    self.after(0, lambda: mirror_lbl.configure(
+                        text=msg, text_color=T["danger"] if bad else T["status_online"]))
+                except Exception:
+                    pass
+            threading.Thread(target=work, daemon=True).start()
+        if ms.get("waiting"):
+            ctk.CTkButton(b, text="Copy now", width=100, fg_color=T["border"],
+                          command=copy_missed).pack(anchor="w", padx=12, pady=(4, 0))
+        self.mirror_copy_missed = copy_missed
+
+        def test_mirror():
+            target = mirror_var.get().strip()
+            mirror_lbl.configure(text="Checking %s\u2026" % target if target else "", text_color=T["text_muted"])
+
+            def show(r):
+                try:
+                    mirror_lbl.configure(
+                        text=("\u2705 Tofu can write there (%.1f GB free)." % r["free_gb"]) if r.get("ok")
+                        else "\u274C Can't write there: " + str(r.get("error")),
+                        text_color=T["status_online"] if r.get("ok") else T["danger"])
+                except Exception:
+                    pass        # Settings was closed meanwhile
+
+            def work():         # off the window thread: an offline NAS can take a while to answer
+                r = self.manager.test_mirror(target)
+                try:
+                    mirror_lbl.after(0, lambda: show(r))
+                except Exception:
+                    pass
+            threading.Thread(target=work, daemon=True, name="mirror-test").start()
+        ctk.CTkButton(mrow, text="Test", width=60, fg_color=T["border"], command=test_mirror).pack(
+            side="left", padx=(6, 0))
+
+        # cloud copy through rclone (core/backup_cloud.py)
+        from core import backup_cloud
+        cloud_var = ctk.StringVar(value=backup_cloud.remote(self.manager))
+        cloud_prune_var = ctk.BooleanVar(value=backup_cloud.prune_on(self.manager))
+        heading(b, "Cloud copy", "Upload every backup Tofu keeps to Google Drive, OneDrive, Dropbox, Backblaze, "
+                "S3 or any other storage rclone can reach. Install rclone from rclone.org, run \"rclone config\" "
+                "once to sign in to your cloud, then write the remote's name and a folder here. Tofu never sees "
+                "your cloud password. Leave empty for no cloud copy.")
+        crow, _ce = entry(b, "Upload backups to (rclone remote:folder)", cloud_var, "e.g. gdrive:Tofu backups")
+        ctk.CTkCheckBox(b, text="Also remove backups there that Tofu no longer keeps here (saves cloud space)",
+                        variable=cloud_prune_var, fg_color=T["accent_blue"]).pack(anchor="w", padx=12, pady=(8, 0))
+        cst = backup_cloud.status(self.manager)
+        cloud_lbl = ctk.CTkLabel(b, anchor="w", justify="left", wraplength=640, text=backup_cloud.text(cst),
+                                 text_color=T["danger"] if (cst.get("waiting") or cst.get("ok") is False)
+                                 else T["text_muted"])
+        cloud_lbl.pack(fill="x", padx=12, pady=(4, 0))
+
+        def cloud_say(text, bad):
+            try:
+                cloud_lbl.after(0, lambda: cloud_lbl.configure(
+                    text=text, text_color=T["danger"] if bad else T["status_online"]))
+            except Exception:
+                pass        # Settings was closed meanwhile
+
+        def test_cloud():
+            cloud_lbl.configure(text="Checking %s\u2026" % cloud_var.get().strip(), text_color=T["text_muted"])
+
+            def work():
+                r = backup_cloud.test(self.manager, cloud_var.get())
+                cloud_say("\u2705 Tofu can upload to %s." % r["remote"] if r.get("ok")
+                          else "\u274C " + str(r.get("error")), not r.get("ok"))
+            threading.Thread(target=work, daemon=True, name="cloud-test").start()
+
+        def upload_now():
+            cloud_lbl.configure(text="Uploading\u2026 (big worlds can take a while)", text_color=T["text_muted"])
+
+            def work():
+                try:
+                    r = backup_cloud.catch_up(self.manager, log=lambda *a: None)
+                    if r.get("off"):
+                        msg, bad = "Save Settings with a cloud copy set first.", True
+                    elif r.get("left") or r.get("error"):
+                        msg, bad = "Uploaded %d, %d still waiting%s" % (
+                            r["copied"], r["left"], ": " + str(r["error"]) if r.get("error") else ""), True
+                    else:
+                        msg, bad = "Uploaded %d%s - every backup is in the cloud" % (
+                            r["copied"], ", removed %d old" % r["removed"] if r.get("removed") else ""), False
+                except Exception as e:
+                    msg, bad = "Couldn't upload: %s" % e, True
+                cloud_say(msg, bad)
+            threading.Thread(target=work, daemon=True, name="cloud-upload").start()
+        ctk.CTkButton(crow, text="Test", width=60, fg_color=T["border"], command=test_cloud).pack(
+            side="left", padx=(6, 0))
+        ctk.CTkButton(crow, text="Upload now", width=96, fg_color=T["border"], command=upload_now).pack(
+            side="left", padx=(6, 0))
+
+        # ---- Keep running ----
+        k = pages["Keep running"]
+        agent_var = ctk.BooleanVar(value=get("use_background_agent", True) is not False)
+        startup_var = ctk.BooleanVar(value=self.is_run_at_startup())
+        restart_var = ctk.StringVar(value=str(get("loop_max_restarts", "5")))
+        stable_var = ctk.StringVar(value=str(get("loop_stability_minutes", "5")))
+        heading(k, "Watchdog", "The Watchdog keeps servers running when this window is closed, restarts them "
+                "after a crash and runs scheduled tasks.")
+        ctk.CTkCheckBox(
+            k, text="Run servers through the Watchdog (keeps them running when this window closes)",
+            variable=agent_var, fg_color=T["accent_blue"],
+        ).pack(anchor="w", padx=12, pady=(10, 0))
+        ctk.CTkCheckBox(
+            k, text="Start the Watchdog when I sign in to Windows",
+            variable=startup_var, fg_color=T["accent_blue"],
+        ).pack(anchor="w", padx=12, pady=(8, 0))
+        shutdown_var = ctk.BooleanVar(value=get("save_on_windows_shutdown", True) is not False)
+        ctk.CTkCheckBox(
+            k, text="Save every world and stop servers cleanly when Windows shuts down or restarts",
+            variable=shutdown_var, fg_color=T["accent_blue"],
+        ).pack(anchor="w", padx=12, pady=(8, 0))
+        awake_var = ctk.BooleanVar(value=get("keep_pc_awake", True) is not False)
+        ctk.CTkCheckBox(
+            k, text="Keep the PC from going to sleep while a server runs (the screen can still turn off)",
+            variable=awake_var, fg_color=T["accent_blue"],
+        ).pack(anchor="w", padx=12, pady=(8, 0))
+        heading(k, "After a crash", "Tofu restarts a crashed server, up to this many times in a row. A server "
+                "that stays up for the stability window starts the count again.")
+        entry(k, "Max restarts on crash", restart_var, "5", width=120)
+        entry(k, "Stability window (minutes)", stable_var, "5", width=120)
+        heading(k, "The server PC")
+        link_button(k, "Nightly restart & start at boot...", lambda: (dlg.destroy(), self.show_nightly_dialog()),
+                    "Restart the server PC every night, bring back the servers people use, and start Tofu "
+                    "when the PC turns on (no sign-in needed).")
+        link_button(k, "PC-down alerts...", lambda: (dlg.destroy(), self.show_watchdog_dialog()),
+                    "A Discord message when the server PC stops answering.")
+
+        # ---- Discord & other PCs ----
+        d = pages["Discord & other PCs"]
+
+        def open_alerts():
+            from ui.alerts_settings import open_alerts_dialog
+            open_alerts_dialog(self, T)
+        heading(d, "Discord")
+        link_button(d, "Set up alerts...", open_alerts,
+                    "Discord or phone messages for crashes, failed updates or backups, high RAM and low disk.")
+        link_button(d, "Discord bot...", self.show_discord_bot_dialog,
+                    "A control panel in your Discord server, alerts and game nights.")
+        heading(d, "Other PCs")
+        link_button(d, "Linked PCs...", self.show_linked_pcs_dialog,
+                    "Control servers on other PCs from this window.")
+
+        # ---- Look ----
+        lk = pages["Look"]
+        accent_var = ctk.StringVar(value=get("theme_accent", "gold") or "gold")
+        mode_var = ctk.StringVar(value=get("appearance_mode", "dark") or "dark")
+        scale_var = ctk.StringVar(value=settings_form.scale_choice(self.ui_scale))
+        heading(lk, "Accent colour")
+        swatch_row = ctk.CTkFrame(lk, fg_color="transparent")
+        swatch_row.pack(fill="x", padx=12, pady=(6, 0))
         accent_name_var = ctk.StringVar(value=accent_var.get().capitalize())
 
         def pick_accent(name):
@@ -105,331 +326,82 @@ class SettingsDialogsMixin:
             ctk.CTkButton(
                 swatch_row, text="", width=30, height=30, corner_radius=6,
                 fg_color=cfg["p"], hover_color=cfg["s"],
-                border_width=2, border_color=THEME["border"],
+                border_width=2, border_color=T["border"],
                 command=lambda n=name: pick_accent(n),
             ).pack(side="left", padx=4)
-        ctk.CTkLabel(
-            swatch_row, textvariable=accent_name_var, width=80, anchor="w",
-            text_color=THEME["text_muted"],
-        ).pack(side="left", padx=10)
+        ctk.CTkLabel(swatch_row, textvariable=accent_name_var, width=80, anchor="w",
+                     text_color=T["text_muted"]).pack(side="left", padx=10)
+        heading(lk, "Brightness")
+        mode_row = ctk.CTkFrame(lk, fg_color="transparent")
+        mode_row.pack(fill="x", padx=12, pady=(6, 0))
+        for text, value in (("Dark", "dark"), ("Light", "light")):
+            ctk.CTkRadioButton(mode_row, text=text, variable=mode_var, value=value,
+                               fg_color=T["accent_blue"]).pack(side="left", padx=(0, 16))
+        heading(lk, "Size", "Larger for high-DPI (4K) screens, smaller for 1080p.")
+        scale_row = ctk.CTkFrame(lk, fg_color="transparent")
+        scale_row.pack(fill="x", padx=12, pady=(6, 0))
+        for _val in settings_form.SCALES:
+            ctk.CTkRadioButton(scale_row, text=_val, variable=scale_var, value=_val,
+                               fg_color=T["accent_blue"]).pack(side="left", padx=(0, 12))
+        ctk.CTkLabel(lk, text="Colours change as soon as you save.", anchor="w",
+                     text_color=T["text_muted"]).pack(fill="x", padx=12, pady=(14, 0))
 
-        ctk.CTkLabel(
-            form, text="Theme brightness", anchor="w", text_color=THEME["text_muted"],
-        ).pack(fill="x", padx=10, pady=(10, 2))
-        mode_row = ctk.CTkFrame(form, fg_color="transparent")
-        mode_row.pack(fill="x", padx=10, pady=(0, 2))
-        ctk.CTkRadioButton(
-            mode_row, text="Dark", variable=mode_var, value="dark",
-            fg_color=THEME["accent_blue"],
-        ).pack(side="left", padx=8)
-        ctk.CTkRadioButton(
-            mode_row, text="Light", variable=mode_var, value="light",
-            fg_color=THEME["accent_blue"],
-        ).pack(side="left", padx=8)
-        ctk.CTkLabel(
-            form, text="Theme changes apply immediately.",
-            anchor="w", text_color=THEME["text_muted"],
-        ).pack(fill="x", padx=10, pady=(2, 0))
-
-        ctk.CTkLabel(
-            form, text="Crash prevention", anchor="w",
-            text_color=THEME["text_light"],
-            font=("Bahnschrift SemiBold", 13, "bold"),
-        ).pack(fill="x", padx=10, pady=(8, 2))
-
-        # Max restarts on crash
-        ctk.CTkLabel(
-            form, text="Max restarts on crash", anchor="w", text_color=THEME["text_light"],
-        ).pack(fill="x", padx=10, pady=(4, 0))
-        restart_var = ctk.StringVar(value=str(self.manager.get_setting("loop_max_restarts", "5")))
-        ctk.CTkEntry(form, textvariable=restart_var).pack(fill="x", padx=10, pady=(0, 4))
-
-        # Stability window in minutes
-        ctk.CTkLabel(
-            form, text="Stability window (minutes)", anchor="w", text_color=THEME["text_light"],
-        ).pack(fill="x", padx=10, pady=(4, 0))
-        stable_var = ctk.StringVar(value=str(self.manager.get_setting("loop_stability_minutes", "5")))
-        ctk.CTkEntry(form, textvariable=stable_var).pack(fill="x", padx=10, pady=(0, 4))
-
-        ctk.CTkLabel(
-            form, text="Backups to keep per server (older ones are deleted)", anchor="w",
-            text_color=THEME["text_light"],
-        ).pack(fill="x", padx=10, pady=(4, 0))
-        keep_var = ctk.StringVar(value=str(self.manager.get_setting("backup_keep", 10)))
-        ctk.CTkEntry(form, textvariable=keep_var).pack(fill="x", padx=10, pady=(0, 4))
-        ctk.CTkLabel(
-            form, text="Also copy every backup to (another drive or a network folder - blank = off)",
-            anchor="w", text_color=THEME["text_light"],
-        ).pack(fill="x", padx=10, pady=(4, 0))
-        mirror_var = ctk.StringVar(value=str(self.manager.get_setting("backup_mirror_dir", "") or ""))
-        mrow = ctk.CTkFrame(form, fg_color="transparent")
-        mrow.pack(fill="x", padx=10, pady=(0, 4))
-        ctk.CTkEntry(mrow, textvariable=mirror_var, placeholder_text="e.g. E:/Tofu backups or \\\\NAS\\backups").pack(
-            side="left", fill="x", expand=True)
-
-        def browse_mirror():
-            chosen = filedialog.askdirectory(title="Second backup folder")
-            if chosen:
-                mirror_var.set(chosen)
-        ctk.CTkButton(mrow, text="Browse", width=80, fg_color=THEME["border"], command=browse_mirror).pack(
-            side="left", padx=(6, 0))
-        ms = self.manager.mirror_status()
-        mirror_lbl = ctk.CTkLabel(
-            form, anchor="w", justify="left", wraplength=560, text_color=THEME["text_muted"],
-            text=("Last copy: OK" if ms.get("ok") else ("Last copy FAILED: " + str(ms.get("error") or ""))
-                  if ms.get("ok") is False else "") if ms else "")
-        mirror_lbl.pack(fill="x", padx=10)
-
-        def test_mirror():
-            r = self.manager.test_mirror(mirror_var.get().strip())
-            mirror_lbl.configure(text=("\u2705 Tofu can write there (%.1f GB free)." % r["free_gb"]) if r.get("ok")
-                                 else "\u274C Can't write there: " + str(r.get("error")),
-                                 text_color=THEME["status_online"] if r.get("ok") else THEME["danger"])
-        ctk.CTkButton(mrow, text="Test", width=60, fg_color=THEME["border"], command=test_mirror).pack(
-            side="left", padx=(6, 0))
-        agent_var = ctk.BooleanVar(value=self.manager.get_setting("use_background_agent", True) is not False)
-        ctk.CTkCheckBox(
-            form, text="Run servers through the Watchdog (keeps them running when this window closes)",
-            variable=agent_var, fg_color=THEME["accent_blue"],
-        ).pack(anchor="w", padx=10, pady=(6, 4))
-        ctk.CTkLabel(
-            form, text="Alerts", anchor="w", text_color=THEME["text_light"],
-            font=("Bahnschrift SemiBold", 13, "bold"),
-        ).pack(fill="x", padx=10, pady=(16, 2))
-        ctk.CTkLabel(
-            form, text="Discord messages for crashes, failed updates/backups, high RAM and low disk.",
-            anchor="w", text_color=THEME["text_muted"],
-        ).pack(fill="x", padx=10, pady=(0, 4))
-
-        def open_alerts():
-            from ui.alerts_settings import open_alerts_dialog
-            open_alerts_dialog(self, THEME)
-        ctk.CTkButton(form, text="Set up Discord alerts...", command=open_alerts,
-                      fg_color=THEME["border"]).pack(anchor="w", padx=10, pady=(0, 4))
-        ctk.CTkButton(form, text="Discord bot (control panel, alerts, game nights)...",
-                      command=self.show_discord_bot_dialog,
-                      fg_color=THEME["border"]).pack(anchor="w", padx=10, pady=(0, 4))
-        ctk.CTkButton(form, text="Linked PCs (control servers on other PCs from here)...",
-                      command=self.show_linked_pcs_dialog,
-                      fg_color=THEME["border"]).pack(anchor="w", padx=10, pady=(0, 4))
-        ctk.CTkButton(form, text="Run the setup walkthrough again...", command=self.show_first_run,
-                      fg_color=THEME["border"]).pack(anchor="w", padx=10, pady=(0, 4))
-        from core.version import VERSION
-        ctk.CTkButton(form, text="Tofu %s - check for updates" % VERSION,
-                      command=lambda: self._check_new_version(force=True),
-                      fg_color=THEME["border"]).pack(anchor="w", padx=10, pady=(0, 4))
-        # ---- UI scaling ----
-        ctk.CTkLabel(
-            form, text="UI Scale", anchor="w",
-            text_color=THEME["text_light"],
-            font=("Bahnschrift SemiBold", 13, "bold"),
-        ).pack(fill="x", padx=10, pady=(16, 2))
-        ctk.CTkLabel(
-            form, text="Larger for high-DPI (4K) screens, smaller for 1080p.",
-            anchor="w", text_color=THEME["text_muted"],
-        ).pack(fill="x", padx=10, pady=(0, 4))
-        scale_var = ctk.StringVar(value=str(self.ui_scale))
-        scale_row = ctk.CTkFrame(form, fg_color="transparent")
-        scale_row.pack(fill="x", padx=10, pady=(0, 8))
-        for _val in ("1.0 (100%)", "1.25 (125%)", "1.5 (150%)", "2.0 (200%)"):
-            ctk.CTkRadioButton(
-                scale_row, text=_val, variable=scale_var, value=_val,
-                fg_color=THEME["accent_blue"],
-            ).pack(side="left", padx=(0, 12))
-
-        def browse_install():
-            chosen = filedialog.askdirectory(title="Default install folder")
-            if chosen:
-                install_var.set(chosen)
-
-        def browse_steamcmd():
-            chosen = filedialog.askopenfilename(
-                title="Select steamcmd.exe",
-                filetypes=[("steamcmd.exe", "*.exe")],
-            )
-            if chosen:
-                steamcmd_var.set(chosen)
-
-        row = ctk.CTkFrame(form, fg_color="transparent")
-        row.pack(fill="x", padx=10, pady=(10, 0))
-        ctk.CTkButton(
-            row, text="Browse install", fg_color=THEME["border"],
-            command=browse_install,
-        ).pack(side="left", padx=(0, 6))
-        ctk.CTkButton(
-            row, text="Browse steamcmd", fg_color=THEME["border"],
-            command=browse_steamcmd,
-        ).pack(side="left")
+        # ---- Save ----
+        btns = ctk.CTkFrame(dlg, fg_color="transparent")
+        btns.pack(side="bottom", fill="x", padx=20, pady=(8, 16))
+        problem_lbl = ctk.CTkLabel(btns, text="", anchor="w", justify="left", wraplength=480,
+                                   text_color=T["warning"])
 
         def save():
-            self.manager.set_setting(
-                "default_install_dir", install_var.get().strip())
-            self.manager.set_setting("steamcmd_path", steamcmd_var.get().strip())
-            self.manager.set_setting("steam_username", user_var.get().strip())
-            self.manager.set_setting("steam_password", pass_var.get().strip())
+            values = {"install_dir": install_var.get(), "steamcmd": steamcmd_var.get(),
+                      "steam_user": user_var.get(), "steam_password": pass_var.get(),
+                      "max_restarts": restart_var.get(), "stability": stable_var.get(),
+                      "keep": keep_var.get(), "reserve": reserve_var.get(),
+                      "keep_daily": daily_var.get(), "keep_weekly": weekly_var.get(),
+                      "keep_monthly": monthly_var.get(), "max_gb": max_gb_var.get(),
+                      "pre_update": pre_update_var.get(), "mirror": mirror_var.get(),
+                      "cloud": cloud_var.get(), "cloud_prune": cloud_prune_var.get(),
+                      "agent": agent_var.get(), "shutdown_save": shutdown_var.get(), "keep_awake": awake_var.get(), "accent": accent_var.get(), "mode": mode_var.get(),
+                      "scale": scale_var.get()}
+            out, problems = settings_form.read(values)
+            if problems:
+                show_page(problems[0][0])
+                problem_lbl.configure(text="Not saved: " + " ".join(p for _pg, p in problems))
+                return
+            for key, value in out.items():
+                if key != "ui_scale":
+                    self.manager.set_setting(key, value)
             self.set_run_at_startup(startup_var.get())
             try:
-                self.manager.set_setting("loop_max_restarts", int(restart_var.get()))
+                self.manager.set_setting("ui_scale", out["ui_scale"])
+                ctk.set_window_scaling(out["ui_scale"])
+                ctk.set_widget_scaling(out["ui_scale"])
             except Exception:
                 pass
-            try:
-                self.manager.set_setting("loop_stability_minutes", float(stable_var.get()))
-            except Exception:
-                pass
-            try:
-                self.manager.set_setting("backup_keep", max(1, int(keep_var.get())))
-            except Exception:
-                pass
-            self.manager.set_setting("backup_mirror_dir", mirror_var.get().strip())
-            self.manager.set_setting("use_background_agent", bool(agent_var.get()))
-            self.manager.set_setting("theme_accent", accent_var.get())
-            self.manager.set_setting("appearance_mode", mode_var.get())
-            try:
-                _sel = scale_var.get()
-                _num = float(_sel.split(" ")[0])
-                self.manager.set_setting("ui_scale", _num)
-                ctk.set_window_scaling(_num)
-                ctk.set_widget_scaling(_num)
-            except Exception:
-                pass
-            self._retheme(accent_var.get(), mode_var.get())
+            self._retheme(out["theme_accent"], out["appearance_mode"])
             dlg.destroy()
             self._show_status("Settings saved")
 
-        btns = ctk.CTkFrame(dlg, fg_color=THEME["bg_card"], corner_radius=10)
-        btns.pack(fill="x", padx=20, pady=(8, 20))
-        ctk.CTkButton(
-            btns, text="Save", fg_color=THEME["success"], command=save,
-        ).pack(side="left", padx=6)
-        ctk.CTkButton(
-            btns, text="Cancel", fg_color=THEME["border"], command=dlg.destroy,
-        ).pack(side="right", padx=6)
+        ctk.CTkButton(btns, text="Save", fg_color=T["success"], command=save).pack(side="right")
+        ctk.CTkButton(btns, text="Cancel", fg_color="transparent", border_width=1, border_color=T["border"],
+                      text_color=T["text_light"], command=dlg.destroy).pack(side="right", padx=8)
+        problem_lbl.pack(side="left", fill="x", expand=True)
+        show_page(settings_form.PAGES[0])
 
     # ------------------------------------------------------------------ #
     # Schedules
     # ------------------------------------------------------------------ #
-    def _show_schedule_dialog(self, kind):
+    def _show_schedule_dialog(self, kind=None):
+        """The server's scheduled tasks. kind: open the editor for a new task of that kind
+        when the server has none yet."""
         if not self.selected_server_id:
             messagebox.showwarning("No server selected", "Select a server first.")
             return
+        from core import schedules
+        from ui.schedules_window import open_schedules_window
         sid = self.selected_server_id
-        titles = {"backup": "Scheduled Backups", "restart": "Scheduled Restarts",
-                  "update": "Scheduled Updates", "message": "Scheduled Announcements"}
-        defaults = {"backup": "03:00", "restart": "04:00", "update": "05:00", "message": "20:00"}
-        title = titles.get(kind, "Scheduled Task")
-        default_time = defaults.get(kind, "04:00")
-        state_path = BASE_DIR / "agent_state.json"
-
-        def read_state():
-            try:
-                return json.loads(state_path.read_text(encoding="utf-8"))
-            except Exception:
-                return {}
-        cfg0 = (read_state().get("schedules", {}).get(sid, {}) or {}).get(kind, {}) or {}
-
-        dlg = ctk.CTkToplevel(self)
-        dlg.title(title)
-        dlg.geometry("520x600")
-        dlg.grab_set()
-        dlg.transient(self)
-        self.center_window(dlg, 520, 600)
-        form = ctk.CTkFrame(dlg, fg_color=THEME["bg_card"], corner_radius=10)
-        form.pack(fill="both", expand=True, padx=20, pady=20)
-        ctk.CTkLabel(form, text=title + " - " + self._server_name(sid),
-                     font=("Bahnschrift SemiBold", 16, "bold")).pack(pady=(0, 8))
-        if not self.manager.agent_available():
-            ctk.CTkLabel(
-                form, text="\u26a0 Schedules run in the Watchdog, which is off. "
-                "Turn it on (Watchdog button at the top) or this schedule will not run.",
-                anchor="w", justify="left", wraplength=440, text_color=THEME["warning"],
-            ).pack(fill="x", padx=10, pady=(0, 6))
-        if kind == "update":
-            ctk.CTkLabel(
-                form, text="Checks Steam for a newer build; only then warns players, stops the "
-                "server (and any others sharing its install), updates, and restarts.",
-                anchor="w", justify="left", wraplength=440, text_color=THEME["text_muted"],
-            ).pack(fill="x", padx=10, pady=(0, 6))
-        enabled_var = ctk.BooleanVar(value=bool(cfg0.get("enabled", False)))
-        mode_var = ctk.StringVar(value=cfg0.get("mode", "daily" if kind != "backup" else "interval"))
-        hours_var = ctk.StringVar(value=str(cfg0.get("hours", 24)))
-        times = cfg0.get("times") or [default_time]
-        time_var = ctk.StringVar(value=", ".join(times))
-        warn_var = ctk.StringVar(value=", ".join(str(m) for m in cfg0.get("warn_minutes", [10, 5, 1])))
-        skip_var = ctk.BooleanVar(value=bool(cfg0.get("skip_if_players", False)))
-        text_var = ctk.StringVar(value=cfg0.get("text", ""))
-        if kind == "message":
-            ctk.CTkLabel(form, text="Message shown in game (one line)", anchor="w",
-                         text_color=THEME["text_light"]).pack(anchor="w", padx=10, pady=(4, 0))
-            ctk.CTkEntry(form, textvariable=text_var, placeholder_text="e.g. Join our Discord: discord.gg/...").pack(
-                fill="x", padx=10, pady=(0, 5))
-
-        ctk.CTkCheckBox(form, text="Enable", variable=enabled_var,
-                        fg_color=THEME["accent_blue"]).pack(anchor="w", padx=10, pady=(6, 5))
-        mode_frame = ctk.CTkFrame(form, fg_color="transparent")
-        mode_frame.pack(fill="x", padx=10, pady=(4, 5))
-        ctk.CTkRadioButton(mode_frame, text="Every N hours", variable=mode_var, value="interval",
-                           fg_color=THEME["accent_blue"]).pack(side="left", padx=(0, 10))
-        ctk.CTkRadioButton(mode_frame, text="Daily at time(s)", variable=mode_var, value="daily",
-                           fg_color=THEME["accent_blue"]).pack(side="left")
-        ctk.CTkLabel(form, text="Hours (interval)", anchor="w",
-                     text_color=THEME["text_light"]).pack(anchor="w", padx=10, pady=(8, 0))
-        ctk.CTkEntry(form, textvariable=hours_var).pack(fill="x", padx=10, pady=(0, 5))
-        ctk.CTkLabel(form, text="Times (daily, HH:MM - separate several with commas)", anchor="w",
-                     text_color=THEME["text_light"]).pack(anchor="w", padx=10, pady=(8, 0))
-        ctk.CTkEntry(form, textvariable=time_var).pack(fill="x", padx=10, pady=(0, 5))
-        if kind in ("restart", "update"):
-            ctk.CTkLabel(form, text="Warn players this many minutes before (blank = no warning)",
-                         anchor="w", text_color=THEME["text_light"]).pack(anchor="w", padx=10, pady=(8, 0))
-            ctk.CTkEntry(form, textvariable=warn_var).pack(fill="x", padx=10, pady=(0, 5))
-            ctk.CTkCheckBox(form, text="Wait while players are online (up to 2 hours, then skip)",
-                            variable=skip_var, fg_color=THEME["accent_blue"]).pack(anchor="w", padx=10, pady=(4, 4))
-
-        def save():
-            try:
-                hours = float(hours_var.get() or 24)
-                if hours <= 0:
-                    raise ValueError
-            except ValueError:
-                messagebox.showwarning("Invalid hours", "Hours must be a positive number.", parent=dlg)
-                return
-            tlist = [t.strip() for t in time_var.get().split(",") if t.strip()]
-            for t in tlist:
-                try:
-                    h, m = (int(x) for x in t.split(":"))
-                    assert 0 <= h < 24 and 0 <= m < 60
-                except Exception:
-                    messagebox.showwarning("Invalid time", "Use HH:MM, e.g. 04:30 (got '%s')." % t, parent=dlg)
-                    return
-            if mode_var.get() == "daily" and not tlist:
-                messagebox.showwarning("Time required", "Enter at least one time.", parent=dlg)
-                return
-            try:
-                warn = [int(x) for x in warn_var.get().replace(" ", "").split(",") if x]
-            except ValueError:
-                messagebox.showwarning("Invalid warnings", "Use minutes like: 10, 5, 1", parent=dlg)
-                return
-            cfg = {"enabled": bool(enabled_var.get()), "mode": mode_var.get(), "hours": hours,
-                   "times": tlist if mode_var.get() == "daily" else []}
-            if kind in ("restart", "update"):
-                cfg["warn_minutes"] = warn
-                cfg["skip_if_players"] = bool(skip_var.get())
-            if kind == "message":
-                cfg["text"] = text_var.get().strip()[:200]
-                if cfg["enabled"] and not cfg["text"]:
-                    messagebox.showwarning("Message", "Write the message to announce.", parent=dlg)
-                    return
-            # Re-read right before writing so concurrent edits aren't lost.
-            state = read_state()
-            state.setdefault("schedules", {}).setdefault(sid, {})[kind] = cfg
-            from core.paths import atomic_write_json
-            atomic_write_json(state_path, state)
-            dlg.destroy()
-            self._show_status(title + " saved for " + self._server_name(sid))
-
-        btns = ctk.CTkFrame(dlg, fg_color="transparent")
-        btns.pack(fill="x", padx=20, pady=(0, 20))
-        ctk.CTkButton(btns, text="Save", command=save, fg_color=THEME["success"]).pack(side="left", padx=6)
-        ctk.CTkButton(btns, text="Cancel", fg_color=THEME["border"], command=dlg.destroy).pack(side="right", padx=6)
+        has = kind and any(t["kind"] == kind for t in schedules.tasks(self.manager.config_path.parent, sid))
+        open_schedules_window(self, THEME, sid, add_kind=None if has else kind)
 
     # ------------------------------------------------------------------ #
     # Help
@@ -516,7 +488,7 @@ class SettingsDialogsMixin:
             ("Detail tabs", [
                 bullet("Logs - live server output with a line-count selector."),
                 bullet("Config - edit the selected server's config in place."),
-                bullet("Settings - every game setting as a form (Essentials, All settings, Raw file)."),
+                bullet("Settings - every game setting as a form (Essentials and All settings), with Edit as text for experts."),
                 bullet("Console - send commands to the server's console."),
                 bullet("RCON - remote admin commands where supported."),
             ]),
@@ -565,6 +537,7 @@ class SettingsDialogsMixin:
                         scroll, text=text, anchor="w",
                         text_color=THEME["text_muted"], wraplength=580,
                     ).pack(anchor="w", padx=46, pady=(1, 3))
-        ctk.CTkButton(dlg, text="Close", command=dlg.destroy, fg_color=THEME["success"]).pack(
-            pady=(0, 20),
-        )
+        close_btn = ctk.CTkButton(dlg, text="Close", command=dlg.destroy, fg_color=THEME["success"])
+        close_btn.pack(pady=(0, 20))
+        from core.window_fit import keep_on_screen
+        keep_on_screen(scroll, close_btn)

@@ -91,9 +91,10 @@ class WorkshopBackend:
                     break
         r = self.mgr.download_workshop_mods(srv["id"], [item_id], self.appid(srv))
         if not r["downloaded"] or not os.path.isdir(self.content(srv, item_id)):
+            why = next((x.get("error") for x in r.get("results") or [] if x.get("error")), "")
             raise ModError("SteamCMD couldn't download Workshop item %s (see workshop_%s.log in the server "
-                           "folder). Check the ID%s." % (item_id, item_id,
-                                                         " and the Steam login" if self.p.get("needs_account") else ""))
+                           "folder). %s" % (item_id, item_id, why or ("Check the ID%s." % (
+                               " and the Steam login" if self.p.get("needs_account") else ""))))
 
     # -- turning mods on in the game ---------------------------------------------------------
     def activate(self, srv, items) -> Optional[str]:
@@ -127,7 +128,8 @@ class WorkshopBackend:
                 names = []
                 for pak in paks:
                     dest = os.path.join(mods_dir, os.path.basename(pak))
-                    if (not os.path.isfile(dest) or os.path.getmtime(dest) < os.path.getmtime(pak)
+                    # any difference, not only a newer file: a rolled-back mod is older than the copy here
+                    if (not os.path.isfile(dest) or abs(os.path.getmtime(dest) - os.path.getmtime(pak)) > 1
                             or os.path.getsize(dest) != os.path.getsize(pak)):
                         shutil.copy2(pak, dest)
                     names.append(os.path.basename(pak))

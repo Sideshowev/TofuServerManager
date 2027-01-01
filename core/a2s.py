@@ -50,6 +50,28 @@ def query_info(host: str, port: int, timeout: float = 1.5) -> Optional[dict]:
 
 
 A2S_PLAYER = b"\xFF\xFF\xFF\xFFU"
+SPLIT = b"\xFE\xFF\xFF\xFF"
+
+
+def _recv_whole(sock, first: bytes = None) -> bytes:
+    """One reply, put back together when the server split it over several packets
+    (busy servers do for the player list: each part starts FE FF FF FF, then the reply's
+    id, the number of parts, this part's number and the part size)."""
+    data = first if first is not None else sock.recvfrom(65535)[0]
+    if data[:4] != SPLIT:
+        return data
+    reply_id, total, _num = struct.unpack_from("<lBB", data, 4)
+    if reply_id & 0x80000000:
+        raise ValueError("compressed replies aren't supported")
+    parts = {}
+    while True:
+        if data[:4] == SPLIT:
+            rid, n_parts, num = struct.unpack_from("<lBB", data, 4)
+            if rid == reply_id:
+                parts[num] = data[12:]           # skip header, id, total, number and size
+        if total and len(parts) >= total:
+            return b"".join(parts[i] for i in sorted(parts))
+        data, _ = sock.recvfrom(65535)          # a missing part ends in the socket's timeout
 
 
 def query_players(host: str, port: int, timeout: float = 1.5):
@@ -59,10 +81,10 @@ def query_players(host: str, port: int, timeout: float = 1.5):
     sock.settimeout(timeout)
     try:
         sock.sendto(A2S_PLAYER + b"\xFF\xFF\xFF\xFF", (host, int(port)))
-        data, _ = sock.recvfrom(4096)
+        data = _recv_whole(sock)
         if data[:5] == b"\xFF\xFF\xFF\xFFA":          # challenge
             sock.sendto(A2S_PLAYER + data[5:9], (host, int(port)))
-            data, _ = sock.recvfrom(65535)
+            data = _recv_whole(sock)
         if data[:5] != b"\xFF\xFF\xFF\xFFD":
             return None
         count = data[5]

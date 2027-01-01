@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import glob
 import os
+import queue
+import threading
 import re
 import subprocess
 import time
@@ -113,7 +115,38 @@ def ensure_downloader(base: str, progress) -> str:
     return exe
 
 
-def run_downloader(exe: str, out_zip: str, progress, popen=subprocess.Popen, timeout: float = 3600) -> dict:
+QUIET_LIMIT = 15 * 60          # no output at all for this long: the download has stalled
+SIGNIN_QUIET_LIMIT = 30 * 60   # ... unless it is waiting for the person to finish signing in
+
+
+def _read_chunks(stream, q):
+    """Read the downloader's output on its own thread, so a downloader that goes silent can't
+    block the install forever (a read with nothing to read never returns)."""
+    try:
+        while True:
+            chunk = stream.read1(4096) if hasattr(stream, "read1") else stream.read(4096)
+            if not chunk:
+                break
+            q.put(chunk)
+    except (OSError, ValueError):
+        pass
+    finally:
+        q.put(None)
+
+
+def _stop(proc):
+    try:
+        proc.kill()
+    except Exception:
+        pass
+    try:
+        proc.wait(timeout=10)
+    except Exception:
+        pass
+
+
+def run_downloader(exe: str, out_zip: str, progress, popen=subprocess.Popen, timeout: float = 3600,
+                   quiet_limit: float = QUIET_LIMIT, signin_quiet_limit: float = SIGNIN_QUIET_LIMIT) -> dict:
     """Run the downloader, passing sign-in links and progress to the log. Returns {"version"}."""
     try:
         os.remove(out_zip)
@@ -122,12 +155,28 @@ def run_downloader(exe: str, out_zip: str, progress, popen=subprocess.Popen, tim
     cmd = [exe, "-download-path", out_zip]
     proc = popen(cmd, cwd=os.path.dirname(exe), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                  stderr=subprocess.STDOUT, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    started = time.time()
+    started = last_output = time.time()
     version, seen_signin, buf, tail = None, None, b"", []
+    q = queue.Queue()
+    threading.Thread(target=_read_chunks, args=(proc.stdout, q), daemon=True, name="hytale-dl").start()
     while True:
-        chunk = proc.stdout.read1(4096) if hasattr(proc.stdout, "read1") else proc.stdout.read(4096)
-        if not chunk:
+        try:
+            chunk = q.get(timeout=0.5)
+        except queue.Empty:
+            chunk = b""
+        now = time.time()
+        quiet = signin_quiet_limit if seen_signin else quiet_limit
+        if now - started > timeout or now - last_output > quiet:
+            _stop(proc)
+            if seen_signin and now - last_output > quiet:
+                raise RuntimeError("The Hytale sign-in wasn't finished in time. Press Install again for a new link.")
+            raise RuntimeError("The Hytale downloader stopped making progress, so Tofu stopped it. "
+                               "Check the internet connection and press Install again.")
+        if chunk is None:
             break
+        if not chunk:
+            continue
+        last_output = now
         buf += chunk
         parts = re.split(rb"[\r\n]", buf)
         buf = parts.pop()
@@ -148,9 +197,6 @@ def run_downloader(exe: str, out_zip: str, progress, popen=subprocess.Popen, tim
             p = _PCT.search(line)
             if p:
                 progress("downloading Hytale", min(99.0, float(p.group(1))))
-        if time.time() - started > timeout:
-            proc.kill()
-            raise RuntimeError("The Hytale downloader took too long.")
     rc = proc.wait()
     if rc != 0 or not os.path.isfile(out_zip):
         msg = " / ".join(tail[-3:]) or "exit code %s" % rc

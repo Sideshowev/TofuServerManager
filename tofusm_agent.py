@@ -88,10 +88,11 @@ def _route_output_to_log():
 
 
 def load_agent_state() -> dict:
-    try:
-        return json.loads(AGENT_STATE_PATH.read_text(encoding="utf-8"))
-    except Exception:
-        return {"schedules": {}, "last_runs": {}}
+    from core import schedules
+    state = schedules.load_state(AGENT_STATE_PATH.parent)     # damaged file: its last good copy
+    state.setdefault("schedules", {})
+    state.setdefault("last_runs", {})
+    return state
 
 
 def load_schedule_runs(state: dict) -> dict:
@@ -115,7 +116,6 @@ class TofuSMAgent:
         self.mgr = self.engine.manager
         self.manager = self.mgr  # the Discord bot looks for .manager
         self._stop = threading.Event()
-        self._busy: dict[str, threading.Lock] = {}
         self.api_server = None
         self.web_panel = None
         self.tracker = None
@@ -138,6 +138,12 @@ class TofuSMAgent:
         self.alerts = AlertCenter(self.mgr, log=agent_log)
         self.mgr.add_listener(self.alerts.on_event)
         self.engine.api.alerts = self.alerts
+        from core.event_watch import EventTasks, PlayerWatch
+        self.player_watch = PlayerWatch()
+        self.event_tasks = EventTasks(load_agent_state,
+                                      lambda sid, cfg: self._run_scheduled(sid, cfg["kind"], cfg),
+                                      log=agent_log, wait=self._stop.wait)
+        self.mgr.add_listener(self.event_tasks.on_event)
 
     # -- lifecycle ---------------------------------------------------------
     def start(self):
@@ -156,24 +162,50 @@ class TofuSMAgent:
         if adopted:
             agent_log(f"[INFO] took over {len(adopted)} server(s) that were already running")
         self._boot_autostart(skip=set(adopted))
+        self._watch_windows_closing()
         self.mgr.start_player_polling(30)
         if self.tracker is not None:
             self.tracker.start_polling(60)
-        threading.Thread(target=self._schedule_loop, daemon=True, name="schedules").start()
-        threading.Thread(target=self._metrics_loop, daemon=True, name="metrics").start()
-        threading.Thread(target=self._update_loop, daemon=True, name="update-check").start()
+        threading.Thread(target=self._keep_alive, args=(self._schedule_loop,), daemon=True, name="schedules").start()
+        threading.Thread(target=self._keep_alive, args=(self._metrics_loop,), daemon=True, name="metrics").start()
+        threading.Thread(target=self._keep_alive, args=(self._update_loop,), daemon=True, name="update-check").start()
         self._start_discord()
         self._start_web_panel()
-        threading.Thread(target=self._self_update_loop, daemon=True, name="self-update").start()
-        threading.Thread(target=self._mod_update_loop, daemon=True, name="mod-updates").start()
-        threading.Thread(target=self._status_page_loop, daemon=True, name="status-page-cfg").start()
-        threading.Thread(target=self._backup_check_loop, daemon=True, name="backup-check").start()
-        threading.Thread(target=self._new_version_loop, daemon=True, name="new-version").start()
-        threading.Thread(target=self._links_loop, daemon=True, name="linked-pcs").start()
+        threading.Thread(target=self._keep_alive, args=(self._self_update_loop,), daemon=True, name="self-update").start()
+        threading.Thread(target=self._keep_alive, args=(self._mod_update_loop,), daemon=True, name="mod-updates").start()
+        threading.Thread(target=self._keep_alive, args=(self._status_page_loop,), daemon=True, name="status-page-cfg").start()
+        threading.Thread(target=self._keep_alive, args=(self._backup_check_loop,), daemon=True, name="backup-check").start()
+        threading.Thread(target=self._keep_alive, args=(self._mirror_loop,), daemon=True, name="backup-copies").start()
+        threading.Thread(target=self._keep_alive, args=(self._new_version_loop,), daemon=True, name="new-version").start()
+        threading.Thread(target=self._keep_alive, args=(self._links_loop,), daemon=True, name="linked-pcs").start()
         self._start_heartbeat()
+
+    def _keep_alive(self, loop, pause: float = 30.0):
+        """Run a background loop; if it ever fails, log why and start it again, so one
+        bad moment (a locked file, a network hiccup) can't quietly switch off alerts,
+        schedules or checks until Tofu restarts."""
+        name = getattr(loop, "__name__", "loop").strip("_")
+        while not self._stop.is_set():
+            try:
+                loop()
+                return                                  # the loop finished on purpose
+            except Exception as e:
+                agent_log(f"[WARN] {name} stopped by an error and starts again in {int(pause)}s: {e!r}")
+                if self._stop.wait(timeout=pause):
+                    return
 
     # -- "is the server PC alive" ------------------------------------------------
     def _start_heartbeat(self):
+        from core import heartbeat
+        self._start_heartbeat_server()
+        def notify(level, title, text):
+            self.alerts.notify("host_down", None, title, text, level="error" if level == "down" else "info",
+                               force=True)
+        threading.Thread(target=heartbeat.watch_loop,
+                         args=(lambda: self.mgr.get_setting("watch_host", "") or "", notify, self._stop),
+                         kwargs={"log": agent_log}, daemon=True, name="watch-host").start()
+
+    def _start_heartbeat_server(self):
         from core import heartbeat, nightly
         self.heartbeat = None
         if self.mgr.get_setting("heartbeat_enabled", False) is True:
@@ -186,12 +218,6 @@ class TofuSMAgent:
                 agent_log(f"[INFO] watchdog page on port {port} (/healthz)")
             except Exception as e:
                 agent_log(f"[WARN] watchdog page not started: {e}")
-        def notify(level, title, text):
-            self.alerts.notify("host_down", None, title, text, level="error" if level == "down" else "info",
-                               force=True)
-        threading.Thread(target=heartbeat.watch_loop,
-                         args=(lambda: self.mgr.get_setting("watch_host", "") or "", notify, self._stop),
-                         kwargs={"log": agent_log}, daemon=True, name="watch-host").start()
 
     # -- Tofu updating itself ------------------------------------------------
     def _self_update_loop(self):
@@ -244,21 +270,32 @@ class TofuSMAgent:
             agent_log(f"[WARN] web panel not started: {e}")
 
     def _reload_web_panel(self):
-        """Apply new web panel settings without restarting the agent (servers keep their console)."""
+        """Apply new web panel settings without restarting the agent (servers keep their console).
+        The watchdog page is started again with its new settings; the Discord bot keeps running."""
         if getattr(self, "heartbeat", None) is not None:
-            self.heartbeat.stop()
-        try:
-            import discord_bot
-            discord_bot.stop_bot()
-        except Exception:
-            pass
+            try:
+                self.heartbeat.stop()
+            except Exception:
+                pass
+            self.heartbeat = None
+        kept = {}
         if self.web_panel is not None:
+            try:
+                kept = self.web_panel.auth.keep_sessions()     # nobody is signed out by a settings change
+            except Exception:
+                kept = {}
             try:
                 self.web_panel.stop()
             except Exception:
                 pass
             self.web_panel = None
         self._start_web_panel()
+        if kept and self.web_panel is not None:
+            try:
+                self.web_panel.auth.take_sessions(kept)
+            except Exception as e:
+                agent_log(f"[WARN] web panel sign-ins not carried over: {e}")
+        self._start_heartbeat_server()
         return self.web_panel.url if self.web_panel is not None else None
 
     def restart_discord(self) -> bool:
@@ -335,6 +372,32 @@ class TofuSMAgent:
             except Exception as e:
                 agent_log(f"[WARN] backup check: {e}")
             if self._stop.wait(timeout=6 * 3600):
+                return
+
+    def _mirror_loop(self):
+        """Fill in backup copies the second backup folder missed while it was
+        offline (core/backup_mirror.py): every 15 minutes while some are
+        missing, every 6 hours otherwise."""
+        from core import backup_mirror
+        if self._stop.wait(timeout=300):
+            return
+        while True:
+            try:
+                if backup_mirror.due(self.mgr) and not self._nightly_running:
+                    def notify(title, text):
+                        self.alerts.notify("backup_failed", None, title, text, level="warn", force=True)
+                    backup_mirror.catch_up(self.mgr, notify=notify, log=agent_log)
+            except Exception as e:
+                agent_log(f"[WARN] backup copies: {e}")
+            try:        # the cloud copy (core/backup_cloud.py, rclone)
+                from core import backup_cloud
+                if backup_cloud.due(self.mgr) and not self._nightly_running:
+                    def notify_cloud(title, text):
+                        self.alerts.notify("backup_failed", None, title, text, level="warn", force=True)
+                    backup_cloud.catch_up(self.mgr, notify=notify_cloud, log=agent_log)
+            except Exception as e:
+                agent_log(f"[WARN] cloud backups: {e}")
+            if self._stop.wait(timeout=60):
                 return
 
     def _new_version_loop(self):
@@ -448,9 +511,32 @@ class TofuSMAgent:
                       f"up {int(info.get('uptime') or 0)}s)")
         elif event == "gave_up":
             agent_log(f"[ERROR] {name}: crashed {info.get('restarts')} times in a row; auto-restart paused")
+        elif event == "start_failed":
+            agent_log(f"[ERROR] {name}: stopped for a restart but couldn't start again: {info.get('error')}")
         elif event in ("started", "stopped", "restarting", "updating", "update_failed"):
             extra = {k: v for k, v in info.items() if k != "name"}
             agent_log(f"[INFO] {name}: {event} {extra if extra else ''}".rstrip())
+
+    # -- Windows shutting down ---------------------------------------------------
+    def _watch_windows_closing(self):
+        """Save and stop every server cleanly when Windows shuts down or restarts (core/shutdown_guard.py)."""
+        from core import shutdown_guard
+
+        def on_close():
+            if not shutdown_guard.enabled(self.mgr):
+                agent_log("[SHUTDOWN] Windows is closing; saving worlds is switched off")
+                return
+            if self.tracker is not None:
+                try:
+                    self.tracker.stop()
+                except Exception:
+                    pass
+            shutdown_guard.save_all(self.mgr, log=agent_log)
+        try:
+            if shutdown_guard.watch_windows(on_close, log=agent_log):
+                agent_log("[INFO] every world is saved if Windows shuts down or restarts")
+        except Exception as e:
+            agent_log(f"[WARN] shutdown watch not started: {e}")
 
     # -- smart boot ----------------------------------------------------------
     def _boot_autostart(self, skip):
@@ -460,7 +546,12 @@ class TofuSMAgent:
                 self.smart_boot.boot_config["inactive_days_threshold"] = days
         except (TypeError, ValueError):
             pass
-        from core import nightly
+        from core import nightly, shutdown_guard
+        try:
+            back_from_shutdown = set(shutdown_guard.take(self.mgr))   # read (and forget) every boot
+        except Exception as e:
+            agent_log(f"[WARN] shutdown list unreadable: {e}")
+            back_from_shutdown = set()
         try:
             plan = nightly.take_boot_plan(self.mgr)
         except Exception as e:
@@ -474,11 +565,14 @@ class TofuSMAgent:
             if not sid or sid in skip or self.mgr.is_running(sid):
                 continue
             rec = self.mgr._read_registry(sid)
-            was_running = rec.get("state") in ("running", "restarting", "starting", "updating")
+            was_running = rec.get("state") in ("running", "restarting", "starting", "updating") \
+                or sid in back_from_shutdown
             if self.smart_boot is not None:
                 start, reason = self.smart_boot.decide(srv, was_running=was_running)
             else:
                 start, reason = was_running, "was running before shutdown"
+            if start and sid in back_from_shutdown:
+                reason = "was running when Windows closed (saved and stopped cleanly)"
             agent_log(f"[BOOT] {srv.get('name')}: {'start' if start else 'skip'} ({reason})")
             if not start:
                 if was_running:
@@ -488,6 +582,8 @@ class TofuSMAgent:
 
     def _boot_after_nightly(self, plan, skip):
         """Back from a nightly restart: start exactly the servers the plan says."""
+        if plan.get("unfinished"):
+            agent_log("[BOOT] the nightly restart didn't finish; bringing back the servers it stopped")
         back = set(plan.get("bring_back") or [])
         names = {s["id"]: s.get("name") or s["id"] for s in self.mgr.load_servers() if s.get("id")}
         for sid in names:
@@ -504,9 +600,12 @@ class TofuSMAgent:
         def announce():
             # give the Discord bot a moment to connect, and the servers a moment to start
             self._stop.wait(timeout=90)
-            up = [names[i] for i in names if i in back]
+            up = [names[i] for i in names if i in back and self.mgr.is_running(i)]
+            down = [names[i] for i in names if i in back and not self.mgr.is_running(i)]
             sleeping = [names.get(i, i) for i in plan.get("sleeping") or [] if i in names]
             text = "Back up: %s." % (", ".join(up) or "none")
+            if down:
+                text += " Didn't start: %s (see Tofu's log)." % ", ".join(down)
             if sleeping:
                 text += " Sleeping (press Start to wake one): %s." % ", ".join(sleeping)
             self._notify("Nightly restart finished", text)
@@ -566,122 +665,37 @@ class TofuSMAgent:
 
     @staticmethod
     def _schedule_due(cfg, last, now):
-        """Interval: every N hours. Daily: once per day at/after any listed HH:MM
+        """Interval: every N hours. Daily: at the listed HH:MM on the listed weekdays
         (catches up within 2 hours if the PC was asleep at that minute)."""
-        mode = cfg.get("mode", "interval")
-        if mode == "daily":
-            today = datetime.fromtimestamp(now)
-            for hm in cfg.get("times", []) or []:
-                try:
-                    h, m = (int(x) for x in str(hm).split(":", 1))
-                except ValueError:
-                    continue
-                slot = today.replace(hour=h, minute=m, second=0, microsecond=0).timestamp()
-                if slot <= now <= slot + 2 * 3600 and last < slot:
-                    return True
-            return False
-        try:
-            hours = float(cfg.get("hours", 24) or 24)
-        except (TypeError, ValueError):
-            hours = 24.0
-        if last <= 0:
-            return False  # first sighting: start the interval clock now
-        return (now - last) >= hours * 3600
+        from core import schedules
+        return schedules.due(cfg, last, now)
 
     def _check_schedules(self):
+        from core import schedules
         state = load_agent_state()
-        schedules = state.get("schedules", {}) or {}
         last_runs = load_schedule_runs(state)
-        now = time.time()
-        changed = False
-        for sid, kinds in schedules.items():
-            if not isinstance(kinds, dict) or self.mgr.get_server(sid) is None:
-                continue
-            for kind in ("backup", "restart", "update", "message"):
-                cfg = kinds.get(kind)
-                if not isinstance(cfg, dict) or not cfg.get("enabled"):
-                    continue
-                key = sid + "|" + kind
-                last = float(last_runs.get(key, 0) or 0)
-                if last <= 0 and cfg.get("mode", "interval") != "daily":
-                    last_runs[key] = now
-                    changed = True
-                    continue
-                if self._schedule_due(cfg, last, now):
-                    last_runs[key] = now
-                    changed = True
-                    threading.Thread(target=self._run_scheduled, args=(sid, kind, cfg),
-                                     daemon=True, name=f"sched-{kind}-{sid}").start()
+        known = {s.get("id") for s in self.mgr.load_servers()}
+        todo, changed = schedules.due_tasks(state, last_runs, time.time(), known)
         if changed:
             save_schedule_runs(last_runs)
+        by_server: dict = {}
+        for sid, key, cfg in todo:
+            by_server.setdefault(sid, []).append((key, cfg))
+        for sid, items in by_server.items():     # one server's tasks run in order, servers in parallel
+            threading.Thread(target=self._run_server_tasks, args=(sid, items), daemon=True,
+                             name=f"sched-{sid}").start()
 
-    def _wait_for_empty(self, sid, name, cfg) -> bool:
-        """For "skip if players online": wait up to postpone_minutes for the
-        server to empty. Returns True if it is OK to go ahead."""
-        if not cfg.get("skip_if_players"):
-            return True
-        limit = time.time() + float(cfg.get("postpone_minutes", 120) or 0) * 60
-        while True:
-            online = self.mgr.player_count(sid)
-            if not online:
-                return True
-            if time.time() >= limit:
-                agent_log(f"[INFO] {name}: still {online} player(s) online; skipping this scheduled run")
-                return False
-            agent_log(f"[INFO] {name}: {online} player(s) online; postponing")
-            if self._stop.wait(timeout=300):
-                return False
+    def _run_server_tasks(self, sid, items):
+        for key, cfg in items:
+            self._run_scheduled(sid, cfg.get("kind") or key, cfg)
 
     def _run_scheduled(self, sid, kind, cfg=None):
-        cfg = cfg or {}
-        lock = self._busy.setdefault(sid, threading.Lock())
-        if not lock.acquire(blocking=False):
-            agent_log(f"[INFO] scheduled {kind} for {sid} skipped (another task is running)")
-            return
-        try:
-            srv = self.mgr.get_server(sid) or {}
-            name = srv.get("name", sid)
-            if kind == "message":
-                text = (cfg.get("text") or "").strip()
-                if text and self.mgr.is_running(sid):
-                    if self.mgr.broadcast(sid, text):
-                        agent_log(f"[INFO] {name}: announced \"{text[:60]}\"")
-                return
-            if kind == "backup":
-                r = self.mgr.backup_server_world(sid, reason="scheduled")
-                agent_log(f"[INFO] scheduled backup {name}: {r['files']} files -> {r['zip_path']}"
-                          + (f" ({r['pruned']} old removed)" if r.get("pruned") else ""))
-                if r.get("warning"):
-                    agent_log(f"[WARN] {name}: {r['warning']}")
-                    self.alerts.backup_failed(sid, r["warning"])
-                if r.get("mirror_error"):
-                    agent_log(f"[WARN] {name}: copy to the second backup folder failed: {r['mirror_error']}")
-                    self.alerts.backup_failed(sid, "The backup was made, but copying it to the second backup "
-                                                   "folder failed: " + r["mirror_error"])
-            elif kind == "restart":
-                if self.mgr.is_running(sid) and self._wait_for_empty(sid, name, cfg):
-                    agent_log(f"[INFO] scheduled restart: {name}")
-                    self.mgr.warn_players([sid], "restarting", cfg.get("warn_minutes"))
-                    self.mgr.restart_server(sid, user="schedule")
-            elif kind == "update":
-                if not self._wait_for_empty(sid, name, cfg):
-                    return
-                resp = self.engine.api.process(
-                    "server.update", {"server_id": sid, "warn_minutes": cfg.get("warn_minutes")},
-                    user_id="schedule")
-                if not resp.success:
-                    agent_log(f"[ERROR] scheduled update {name}: {resp.error}")
-                    self.alerts.on_event("update_failed", sid, {"name": name, "error": resp.error})
-                else:
-                    agent_log(f"[INFO] scheduled update {name}: {resp.data.get('status')}")
-        except Exception as e:
-            agent_log(f"[ERROR] scheduled {kind} {sid}: {e}")
-            if kind == "backup":
-                self.alerts.backup_failed(sid, str(e))
-            elif kind == "update":
-                self.alerts.on_event("update_failed", sid, {"name": sid, "error": str(e)})
-        finally:
-            lock.release()
+        from core import schedule_runner
+        cfg = dict(cfg or {}, kind=kind)
+        stop = getattr(self, "_stop", None)
+        return schedule_runner.run_task(self.mgr, self.engine.api, sid, cfg, log=agent_log,
+                                        alerts=getattr(self, "alerts", None),
+                                        wait=(stop.wait if stop is not None else None))
 
     # -- idle auto-stop ------------------------------------------------------------
     def _check_idle(self, idle):
@@ -752,6 +766,8 @@ class TofuSMAgent:
         db = self.engine.db
         idle = IdleTracker()
         guard = MemGuard(self.mgr, notify=self._notify, log=agent_log, db=db)
+        from core.hang_guard import HangGuard
+        frozen = HangGuard(self.mgr, notify=self._notify, log=agent_log, alerts=self.alerts)
         from core.player_stats import PlayerStats
         stats = PlayerStats(str(BASE_DIR / "runtime" / "player_stats.json"))
         last_cleanup = 0.0
@@ -768,9 +784,23 @@ class TofuSMAgent:
             except Exception as e:
                 agent_log(f"[WARN] memory guard: {e}")
             try:
+                frozen.step(statuses)
+            except Exception as e:
+                agent_log(f"[WARN] frozen-server check: {e}")
+            try:
+                from core import keep_awake
+                keep_awake.step(self.mgr, statuses)
+            except Exception as e:
+                agent_log(f"[WARN] keep the PC awake: {e}")
+            try:
                 stats.record(statuses)
             except Exception as e:
                 agent_log(f"[WARN] player stats: {e}")
+            try:
+                for event, sid, info in self.player_watch.step(statuses):
+                    self.mgr._emit(event, sid, **info)
+            except Exception as e:
+                agent_log(f"[WARN] player joins and leaves: {e}")
             if db is None:
                 continue
             try:
@@ -793,6 +823,19 @@ def _idle_minutes(srv):
 def main():
     _route_output_to_log()
     from core.local_api import AgentClient
+    from core import single_instance
+    got = single_instance.acquire(BASE_DIR)
+    if not got and "--after-update" in sys.argv:
+        # started by the old build as it hands over: it may take a little longer to finish
+        # closing than the few seconds it waits, and nothing else would start a Watchdog then
+        until = time.time() + 90
+        while not got and time.time() < until:
+            time.sleep(2)
+            got = single_instance.acquire(BASE_DIR)
+    if not got:
+        # e.g. the app and the start-at-boot task both started one: the first keeps going
+        agent_log("[INFO] another Tofu agent is already running or starting; exiting")
+        return
     if AgentClient.discover(BASE_DIR) is not None:
         agent_log("[INFO] another Tofu agent is already running; exiting")
         return

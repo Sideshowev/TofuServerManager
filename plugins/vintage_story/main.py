@@ -81,7 +81,10 @@ class VintageStoryPlugin(ManagedServerPlugin):
             "leave": [r"\[Server Event\]\s+(?:Player\s+)?(?P<name>\S+)\s+(?:has\s+)?left",
                       r"\[Server (?:Event|Notification)\]\s+(?:Player|Client)\s+(?P<name>\S+)\s+(?:disconnected|left)",
                       r"[Cc]lient\s+(?P<name>\S+?)\s+disconnected",
-                      r"(?P<name>\S+)\s+(?:got\s+)?(?:kicked|banned)\b"],
+                      r"\[Server (?:Event|Notification|Audit)\]\s+(?:Player\s+)?(?P<name>\S+)\s+(?:got\s+|was\s+)?"
+                      r"(?:kicked|banned)\b"],
+            # chat: "Alice got kicked lol" typed by a player must not count as a leave
+            "ignore": [r"\[Server Chat\]", r"\[Chat\]"],
         }
 
     def player_join_patterns(self, srv: Dict[str, Any]) -> List[str]:

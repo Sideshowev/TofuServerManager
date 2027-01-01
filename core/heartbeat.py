@@ -61,6 +61,8 @@ class HeartbeatServer:
         hb = self
 
         class H(BaseHTTPRequestHandler):
+            timeout = 15     # a connection that sends nothing can't hold a thread for ever
+
             def log_message(self, *a):
                 pass
 
@@ -86,9 +88,16 @@ class HeartbeatServer:
         return self.port
 
     def stop(self):
-        if self._httpd is not None:
+        """Stop and let go of the port, so turning the page off and on again (or saving the web panel
+        settings) can listen on it straight away."""
+        httpd, self._httpd = self._httpd, None
+        if httpd is not None:
             try:
-                self._httpd.shutdown()
+                httpd.shutdown()
+            except Exception:
+                pass
+            try:
+                httpd.server_close()
             except Exception:
                 pass
 
@@ -217,8 +226,11 @@ def watch_loop(get_host, notify: Callable[[str, str, str], None], stop: threadin
                 log("[WARN] watchdog alert failed: %s" % e)
 
 
+FIREWALL_RULE = "Tofu watchdog page"
+
+
 def firewall_commands(port: int = DEFAULT_PORT):
-    name = "Tofu watchdog page"
+    name = FIREWALL_RULE
     return ['netsh advfirewall firewall delete rule name="%s"' % name,
             'netsh advfirewall firewall add rule name="%s" dir=in action=allow protocol=TCP localport=%d '
             'remoteip=LocalSubnet,100.64.0.0/10 profile=any' % (name, int(port))]

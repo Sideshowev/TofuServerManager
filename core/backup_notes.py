@@ -1,0 +1,128 @@
+"""Notes on backups: why each one was made, a short note from an admin, and
+"keep this one" so the clean-up of old backups never deletes it.
+
+The notes live next to the zips in ``backups/<server id>/tofusm_backups.json``
+({zip name: {"reason", "note", "keep"}}), so nothing about a backup has to be
+re-read from inside the zip just to list it. Other managers (AMP's sticky
+backups, Pterodactyl's locked backups) have the same idea; here a kept backup
+doesn't count towards "keep the newest N", so the clean-up never has to choose
+between a kept world and the newest ones.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from typing import Dict, Optional
+
+FILE = "tofusm_backups.json"
+NOTE_MAX = 120
+
+REASONS = {
+    "manual": "Made by hand",
+    "scheduled": "Scheduled",
+    "nightly": "Nightly",
+    "before-update": "Before a game update",
+    "before-mods": "Before a mod change",
+    "pre_restore": "Saved before a restore",
+}
+
+
+def folder(mgr, server_id: str) -> Path:
+    return mgr.config_path.parent / "backups" / server_id
+
+
+def read(where: Path) -> Dict[str, dict]:
+    try:
+        data = json.loads((Path(where) / FILE).read_text(encoding="utf-8"))
+        return {k: v for k, v in data.items() if isinstance(v, dict)} if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _write(where: Path, data: Dict[str, dict]) -> None:
+    from core.paths import atomic_write_json
+    where = Path(where)
+    live = {p.name for p in where.glob("*.zip")}
+    atomic_write_json(where / FILE, {k: v for k, v in data.items() if k in live and v})
+
+
+def kept(where: Path) -> set:
+    return {k for k, v in read(where).items() if v.get("keep")}
+
+
+def record(where: Path, name: str, reason: str) -> None:
+    """Called when a backup is made."""
+    try:
+        data = read(where)
+        data.setdefault(name, {})["reason"] = str(reason or "manual")[:40]
+        _write(where, data)
+    except OSError:
+        pass
+
+
+def tidy(where: Path) -> None:
+    """Drop notes of backups the clean-up removed."""
+    try:
+        data = read(where)
+        if data:
+            _write(where, data)
+    except OSError:
+        pass
+
+
+def describe(entry: dict) -> str:
+    return REASONS.get(entry.get("reason") or "", "")
+
+
+def _find(mgr, server_id: str, name: str) -> Path:
+    """Only a backup on this PC (not a copy on the other PC) by its plain file name."""
+    if not isinstance(name, str) or not name.endswith(".zip") or "/" in name or "\\" in name \
+            or name.startswith(".") or len(name) > 200:
+        raise ValueError("Pick a backup from the list.")
+    p = folder(mgr, server_id) / name
+    if not p.is_file():
+        raise ValueError("That backup isn't on this PC any more. Refresh the list.")
+    return p
+
+
+def set_note(mgr, server_id: str, name: str, note: Optional[str] = None, keep: Optional[bool] = None,
+             user: str = "system") -> dict:
+    if not mgr.get_server(server_id):
+        raise ValueError("Server not found")
+    p = _find(mgr, server_id, name)
+    data = read(p.parent)
+    entry = data.setdefault(name, {})
+    if note is not None:
+        note = " ".join(str(note).split())
+        if len(note) > NOTE_MAX:
+            raise ValueError("Keep the note to %d characters." % NOTE_MAX)
+        if note:
+            entry["note"] = note
+        else:
+            entry.pop("note", None)
+    if keep is not None:
+        if keep:
+            entry["keep"] = True
+        else:
+            entry.pop("keep", None)
+    _write(p.parent, data)
+    mgr._audit("backup_note", server_id, user=user, backup=name,
+               **({"keep": bool(keep)} if keep is not None else {}))
+    return {"name": name, "note": entry.get("note", ""), "keep": bool(entry.get("keep"))}
+
+
+def delete(mgr, server_id: str, name: str, user: str = "system") -> dict:
+    if not mgr.get_server(server_id):
+        raise ValueError("Server not found")
+    p = _find(mgr, server_id, name)
+    data = read(p.parent)
+    if (data.get(name) or {}).get("keep"):
+        raise ValueError("This backup is marked to keep. Untick Keep first if you really want it gone.")
+    size = p.stat().st_size
+    os.unlink(p)
+    data.pop(name, None)
+    _write(p.parent, data)
+    mgr._audit("backup_delete", server_id, user=user, backup=name)
+    return {"deleted": name, "freed": size}

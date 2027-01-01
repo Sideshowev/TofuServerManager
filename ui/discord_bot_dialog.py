@@ -152,8 +152,11 @@ def open_discord_bot_dialog(app, theme):
     note("In your Discord server type /tofu-setup and choose the control panel channel, where alerts and the "
          "activity feed go, and who may start servers. The Discord server's owner and anyone with Manage Server "
          "count as Tofu admins. Everything else can be changed there later.")
-    ctk.CTkButton(dlg, text="Close", fg_color="transparent", border_width=1, border_color=t["border"],
-                  command=dlg.destroy).pack(side="right", padx=16, pady=(0, 14))
+    close_btn = ctk.CTkButton(dlg, text="Close", fg_color="transparent", border_width=1, border_color=t["border"],
+                              command=dlg.destroy)
+    close_btn.pack(anchor="e", padx=16, pady=(0, 14))
+    from core.window_fit import keep_on_screen
+    keep_on_screen(body, close_btn)
     return dlg
 
 

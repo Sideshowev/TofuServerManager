@@ -78,7 +78,7 @@ GAME_PRESETS = {
     },
     "ASTRONEER": {
         "type": "steamcmd", "appId": "728470", "port": 8777,
-        "executable": "AstroneerServer.exe",
+        "executable": "AstroServer.exe",
         "config_files": ["GameUserSettings.ini"],
         "description": "Space exploration sandbox", "anonymous_login": True,
     },
@@ -131,14 +131,15 @@ GAME_PRESETS = {
         "description": "Survival in Conan universe", "anonymous_login": True,
     },
     "Squad": {
-        "type": "steamcmd", "appId": "403240", "port": 7777,
-        "executable": "SquadServer.exe",
-        "config_files": ["ServerConfig.json"],
-        "description": "Tactical FPS", "anonymous_login": True,
+        "type": "steamcmd", "appId": "403240", "port": 7787,
+        "executable": "SquadGame/Binaries/Win64/SquadGameServer.exe",
+        "config_files": ["SquadGame/ServerConfig/Server.cfg"],
+        "description": "Tactical team shooter", "anonymous_login": True,
+        "args": "Port=7787 QueryPort=27165 beaconport=15000",
     },
     "American Truck Simulator": {
-        "type": "steamcmd", "appId": "2239530", "port": 25001,
-        "executable": None,
+        "type": "steamcmd", "appId": "2239530", "port": 27015,
+        "executable": "bin/win_x64/amtrucks_server.exe",
         "config_files": ["server_config"],
         "description": "Trucking simulator dedicated server", "anonymous_login": True,
     },
@@ -181,6 +182,17 @@ for _n, (_cat, _pop) in _BUILTIN_TAGS.items():
 
 CATEGORIES = [("survival", "Survival & crafting"), ("shooter", "Shooters & PvP"),
               ("sandbox", "Sandbox & building"), ("other", "Everything else")]
+
+
+# Games taken out of the catalog because nobody can host them on Windows any more. An older
+# presets.json next to the exe may still list them, so they are skipped when it's read.
+RETIRED = {
+    "America's Army 3": "Its servers were shut down in 2022.",
+    "America's Army: Proving Grounds": "Its servers were shut down in 2022.",
+    "Kingdoms Rise": "It was taken off Steam when its studio closed.",
+    "Eden Star": "It was abandoned and taken off sale.",
+    "Pavlov": "Its dedicated server only runs on Linux.",
+}
 
 
 def load_extra_presets():
@@ -242,7 +254,7 @@ def load_extra_presets():
         if not isinstance(p, dict):
             continue
         name = p.get("name")
-        if not name:
+        if not name or name in RETIRED:
             continue
         old = GAME_PRESETS.get(name) or {}
         GAME_PRESETS[name] = {
@@ -333,3 +345,28 @@ def game_label(srv: dict, presets: dict) -> str:
     except Exception:
         pass
     return "Custom server"
+
+
+def search_games(names, presets: dict, query: str) -> list:
+    """Games whose name or description has the query, best first: names starting with it,
+    then names with a word starting with it, then anywhere in the name ("ark" lists the ARK
+    games before "Darkest Hour"), then the description."""
+    import re as _re
+    q = (query or "").strip().lower()
+    if not q:
+        return list(names)
+    ranked = []
+    for i, n in enumerate(names):
+        low = n.lower()
+        if low.startswith(q):
+            rank = 0
+        elif any(w.startswith(q) for w in _re.split(r"[^a-z0-9]+", low) if w):
+            rank = 1
+        elif q in low:
+            rank = 2
+        elif q in str((presets.get(n) or {}).get("description") or "").lower():
+            rank = 3
+        else:
+            continue
+        ranked.append((rank, i, n))
+    return [n for _r, _i, n in sorted(ranked)]

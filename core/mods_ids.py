@@ -9,6 +9,7 @@ import re
 from typing import Dict, List, Optional
 
 from core.mods_common import ModError, add_flag, appdata, dedupe, documents_dir, first_existing, get_arg, http_json, ini_get, ini_set, lenient_json, rel_or_abs, set_arg, steam_details, user_home, workshop_id, _read_lines, _write_lines
+from core import safe_write
 
 MARK = "-- managed by Tofu (edit mods in Tofu's Mods tab)"
 
@@ -28,6 +29,13 @@ class Writer:
 
     def where(self, srv) -> str:
         return ""
+
+    def ready(self, srv) -> bool:
+        """False while the file the list goes in doesn't exist yet (the game makes it on its first start)."""
+        path = getattr(self, "_path", None)
+        return os.path.isfile(path(srv)) if callable(path) and self.WAITS_FOR_FILE else True
+
+    WAITS_FOR_FILE = False   # writers that can't make their file themselves
 
     def _save_args(self, srv, args):
         servers = self.mgr.load_servers()
@@ -120,7 +128,8 @@ class ReforgerJson(Writer):
             m = dict(old.get(i["id"]) or {})
             m["modId"] = i["id"]
             m["name"] = i.get("name") or m.get("name") or i["id"]
-            m.setdefault("version", "")
+            if not str(m.get("version") or "").strip():
+                m.pop("version", None)        # no version = the newest; an empty one is refused
             mods.append(m)
         cfg.setdefault("game", {})["mods"] = mods
         _backup_write_json(p, cfg)
@@ -131,6 +140,8 @@ class ReforgerJson(Writer):
 
 
 class PzIni(Writer):
+    WAITS_FOR_FILE = True
+
     def _path(self, srv):
         args = srv.get("launchArgs") or ""
         cache = get_arg(args, "cachedir") or os.path.join(user_home(), "Zomboid")
@@ -161,8 +172,8 @@ class PzIni(Writer):
     def write(self, srv, items):
         p = self._path(srv)
         if not os.path.isfile(p):
-            return ("The server's settings file (%s) doesn't exist yet. Start the server once so it "
-                    "creates it, then save the mod list again." % p)
+            return ("The server's settings file (%s) doesn't exist yet. Tofu keeps your list: start the "
+                    "server once so the game makes the file, and Tofu adds the mods before the next start." % p)
         on = [i for i in items if i.get("enabled", True)]
         mods = dedupe(m for i in on for m in (i.get("mod_ids") or []))
         ini_set(p, None, "WorkshopItems", ";".join(i["id"] for i in on))
@@ -178,6 +189,8 @@ class PzIni(Writer):
 
 
 class SeCfg(Writer):
+    WAITS_FOR_FILE = True
+
     def _path(self, srv):
         args = srv.get("launchArgs") or ""
         inst = get_arg(args, "path")
@@ -205,8 +218,8 @@ class SeCfg(Writer):
     def write(self, srv, items):
         p = self._path(srv)
         if not os.path.isfile(p):
-            return ("SpaceEngineers-Dedicated.cfg wasn't found (%s). Run the server once (or set -path) "
-                    "so it creates it, then save the list again." % p)
+            return ("SpaceEngineers-Dedicated.cfg wasn't found (%s). Tofu keeps your list: start the "
+                    "server once so the game makes the file, and Tofu adds the mods before the next start." % p)
         with open(p, encoding="utf-8-sig", errors="replace") as f:
             text = f.read()
         from xml.sax.saxutils import quoteattr
@@ -304,6 +317,8 @@ class DstLua(Writer):
 
 
 class Kf2Ini(Writer):
+    WAITS_FOR_FILE = True
+
     DM = "OnlineSubsystemSteamworks.SteamWorkshopDownload"
 
     def _path(self, srv):
@@ -316,8 +331,8 @@ class Kf2Ini(Writer):
     def write(self, srv, items):
         p = self._path(srv)
         if not os.path.isfile(p):
-            return ("PCServer-KFEngine.ini doesn't exist yet - start the server once so it creates its "
-                    "config, then save the mod list again.")
+            return ("PCServer-KFEngine.ini doesn't exist yet. Tofu keeps your list: start the server once "
+                    "so the game makes the file, and Tofu adds the mods before the next start.")
         ini_set(p, "OnlineSubsystemSteamworks.KFWorkshopSteamworks", "ServerSubscribedWorkshopItems",
                 [i["id"] for i in items if i.get("enabled", True)])
         dms = ini_get(p, "IpDrv.TcpNetDriver", "DownloadManagers")
@@ -346,20 +361,148 @@ class GmodCollection(Writer):
         return "launch options (+host_workshop_collection)"
 
 
-WRITERS = {"asa_launch": AsaLaunch, "arkse_ini": ArkSeIni, "reforger_json": ReforgerJson, "pz_ini": PzIni,
+class SandstormTxt(Writer):
+    """Insurgency: Sandstorm - one mod.io ID per line in Mods.txt, and -Mods to load them."""
+
+    def _path(self, srv):
+        d = srv.get("directory") or ""
+        name = get_arg(srv.get("launchArgs") or "", "ModList") or "Mods.txt"
+        return os.path.join(d, "Insurgency", "Config", "Server", name)
+
+    def read(self, srv):
+        return [{"id": l.split("#")[0].strip()} for l in _read_lines(self._path(srv))
+                if l.split("#")[0].strip().isdigit()]
+
+    def write(self, srv, items):
+        on = [i["id"] for i in items if i.get("enabled", True)]
+        _write_lines(self._path(srv), on)
+        args = srv.get("launchArgs") or ""
+        if on and not re.search(r"(?i)(^|\s)-Mods(\s|$)", args):
+            self._save_args(srv, (args + " -Mods").strip())
+        elif not on and re.search(r"(?i)(^|\s)-Mods(\s|$)", args):
+            self._save_args(srv, re.sub(r"(?i)(^|\s)-Mods(?=\s|$)", "", args).strip())
+        eng = os.path.join(srv.get("directory") or "", "Insurgency", "Saved", "Config", "WindowsServer", "Engine.ini")
+        if on and not any(v.strip() for v in ini_get(eng, "/Script/ModKit.ModIOClient", "AccessToken")):
+            return ("The server only downloads mod.io mods with your mod.io access token: add it in Engine.ini "
+                    "under [/Script/ModKit.ModIOClient] as AccessToken=, with bHasUserAcceptedTerms=True "
+                    "(Config files tab).")
+        return None
+
+    def where(self, srv):
+        return "Insurgency/Config/Server/%s (-Mods)" % os.path.basename(self._path(srv))
+
+
+class MordhauIni(Writer):
+    WAITS_FOR_FILE = True
+
+    SECTION = "/Script/Mordhau.MordhauGameSession"
+
+    def _path(self, srv):
+        return os.path.join(srv.get("directory") or "", "Mordhau", "Saved", "Config", "WindowsServer", "Game.ini")
+
+    def read(self, srv):
+        return [{"id": x.strip()} for x in ini_get(self._path(srv), self.SECTION, "Mods") if x.strip().isdigit()]
+
+    def write(self, srv, items):
+        p = self._path(srv)
+        if not os.path.isfile(p):
+            return ("Game.ini doesn't exist yet. Tofu keeps your list: start the server once so the game "
+                    "makes the file, and Tofu adds the mods before the next start.")
+        ini_set(p, self.SECTION, "Mods", [i["id"] for i in items if i.get("enabled", True)])
+        return None
+
+    def where(self, srv):
+        return "Game.ini (Mods=)"
+
+
+class LaunchList(Writer):
+    """A launch option that holds the list: -Mods=1;2 (Abiotic Factor), -mod="1,2" (Soulmask)."""
+    FLAG, SEP, QUOTE = "Mods", ";", False
+
+    def read(self, srv):
+        raw = get_arg(srv.get("launchArgs") or "", self.FLAG) or ""
+        return [{"id": x.strip()} for x in re.split(r"[;,]", raw) if x.strip().isdigit()]
+
+    def write(self, srv, items):
+        ids = self.SEP.join(i["id"] for i in items if i.get("enabled", True))
+        value = ('"%s"' % ids if self.QUOTE else ids) if ids else None
+        self._save_args(srv, set_arg(srv.get("launchArgs") or "", self.FLAG, value))
+        return None
+
+    def where(self, srv):
+        return "launch options (-%s=)" % self.FLAG
+
+
+class AbioticLaunch(LaunchList):
+    FLAG, SEP = "Mods", ";"
+
+
+class SoulmaskLaunch(LaunchList):
+    FLAG, SEP, QUOTE = "mod", ",", True
+
+
+class GroundBranchTxt(Writer):
+    def _path(self, srv):
+        return os.path.join(srv.get("directory") or "", "GroundBranch", "ServerConfig", "Mods.txt")
+
+    def read(self, srv):
+        return [{"id": l.strip()} for l in _read_lines(self._path(srv)) if l.strip().isdigit()]
+
+    def write(self, srv, items):
+        _write_lines(self._path(srv), [i["id"] for i in items if i.get("enabled", True)])
+        return None
+
+    def where(self, srv):
+        return "GroundBranch/ServerConfig/Mods.txt"
+
+
+WRITERS = {"sandstorm_txt": SandstormTxt, "mordhau_ini": MordhauIni, "abiotic_launch": AbioticLaunch,
+           "soulmask_launch": SoulmaskLaunch, "groundbranch_txt": GroundBranchTxt,
+           "asa_launch": AsaLaunch, "arkse_ini": ArkSeIni, "reforger_json": ReforgerJson, "pz_ini": PzIni,
            "se_cfg": SeCfg, "unturned_json": UnturnedJson, "dst_lua": DstLua, "kf2_ini": Kf2Ini,
            "gmod_collection": GmodCollection}
+
+
+def _mark_pending(mgr, server_id, waiting: bool):
+    servers = mgr.load_servers()
+    for s in servers:
+        if s.get("id") == server_id and bool(s.get("modListPending")) != waiting:
+            if waiting:
+                s["modListPending"] = True
+            else:
+                s.pop("modListPending", None)
+            mgr.save_servers(servers)
+            return
+
+
+def apply_pending(mgr, srv) -> Optional[str]:
+    """Before a start: a mod list saved before the game had made its settings file goes in now
+    that the file exists. Returns a note when it did, else None."""
+    if not srv.get("modListPending") or not isinstance(srv.get("modList"), list):
+        return None
+    from core.mod_sources import profile_for
+    prof = profile_for(srv) or {}
+    writer = WRITERS.get(prof.get("writer") or "")
+    if not writer:
+        _mark_pending(mgr, srv["id"], False)
+        return None
+    w = writer(mgr)
+    if not w.ready(srv):
+        return None
+    items = [dict(i) for i in srv["modList"] if isinstance(i, dict) and i.get("id")]
+    w.write(srv, items)
+    _mark_pending(mgr, srv["id"], False)
+    srv.pop("modListPending", None)
+    on = sum(1 for i in items if i.get("enabled", True))
+    return "added your %d mod%s to %s" % (on, "" if on == 1 else "s", w.where(srv))
 
 
 def _backup_write_text(path, text):
     import shutil
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     if os.path.isfile(path):
-        shutil.copy2(path, path + ".bak")
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write(text)
-    os.replace(tmp, path)
+        safe_write.backup(path)
+    safe_write.write_text(path, text, newline=os.linesep)
 
 
 def _backup_write_json(path, data):
@@ -431,6 +574,7 @@ class IdListBackend:
                 srv.update(s)
         self.mgr.save_servers(servers)
         note = self.writer.write(srv, items)
+        _mark_pending(self.mgr, srv["id"], not self.writer.ready(srv))
         self.mm._changed(srv["id"])
         return note
 
@@ -443,6 +587,11 @@ class IdListBackend:
             if not m:
                 raise ModError("That isn't an Arma Reforger mod ID (16 letters/digits like 5AAAC70D754245DD).")
             return {"id": m.group(1).upper()}
+        if site == "modio":
+            m = re.fullmatch(r"\s*(\d{1,10})\s*", s) or re.search(r"(?:mod\.io\S*?[?&/]id[=/]|^)(\d{4,10})\b", s)
+            if not m:
+                raise ModError("Enter the mod.io mod ID (a number shown on the mod's page at mod.io).")
+            return {"id": m.group(1)}
         if site == "curseforge":
             m = re.search(r"\b(\d{5,9})\b", s)
             if not m:
@@ -665,4 +814,4 @@ class IdListBackend:
             return "https://reforger.armaplatform.com/workshop/" + mid
         if site == "curseforge":
             return "https://www.curseforge.com/projects/" + mid
-        return None
+        return None   # mod.io pages are found by name, not by ID

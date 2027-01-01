@@ -58,15 +58,15 @@ class ModsPanel(ctk.CTkFrame):
                                       command=self._add_file)
         self.btn_file.pack(side="left", padx=(6, 0))
 
-        self.banner = ctk.CTkLabel(self, text="", anchor="w", justify="left", wraplength=900,
+        # warning, note and status lines; an empty one takes no room (see _lines)
+        self.msgs = ctk.CTkFrame(self, fg_color="transparent", height=1)
+        self.msgs.pack(fill="x")
+        self.banner = ctk.CTkLabel(self.msgs, text="", anchor="w", justify="left", wraplength=900,
                                    text_color=theme["warning"])
-        self.banner.pack(fill="x")
-        self.info = ctk.CTkLabel(self, text="", anchor="w", justify="left", wraplength=900,
+        self.info = ctk.CTkLabel(self.msgs, text="", anchor="w", justify="left", wraplength=900,
                                  text_color=theme["text_muted"], font=("Segoe UI", 11))
-        self.info.pack(fill="x")
-        self.status = ctk.CTkLabel(self, text="Select a server to see its mods.", anchor="w",
-                                   text_color=theme["text_muted"])
-        self.status.pack(fill="x", pady=(0, 4))
+        self.status = ctk.CTkLabel(self.msgs, text="", anchor="w", text_color=theme["text_muted"])
+        self._status("Select a server to see its mods.")
         self.list = ctk.CTkScrollableFrame(self, fg_color=theme["bg_dark"], corner_radius=8)
         self.list.pack(fill="both", expand=True)
         self.opts = ctk.CTkFrame(self, fg_color="transparent")
@@ -88,7 +88,7 @@ class ModsPanel(ctk.CTkFrame):
         sid = self.sid
         if not sid:
             return
-        self.status.configure(text="Checking for updates..." if check else "Loading mods...")
+        self._status("Checking for updates..." if check else "Loading mods...")
 
         def work():
             try:
@@ -109,7 +109,7 @@ class ModsPanel(ctk.CTkFrame):
         self._clear(self.list)
         self._clear(self.opts)
         if err:
-            self.status.configure(text="Couldn't read mods: " + err)
+            self._status("Couldn't read mods: " + err)
             return
         self.data = data
         t = self.t
@@ -128,24 +128,28 @@ class ModsPanel(ctk.CTkFrame):
                 b.pack(side="right", padx=(6, 0), before=self.btn_folder)
             elif not caps.get("update") and mapped:
                 b.pack_forget()
-            b.configure(state="normal")
         self.btn_folder.configure(state="normal" if data.get("folder") else "disabled")
 
-        notes = []
-        if data.get("restart_needed"):
-            notes.append("Mods changed while the server is running - restart it to load them.")
-        missing = sorted({d for m in data["mods"] if m.get("enabled") for d in m.get("missing_deps", [])})
-        if missing:
-            notes.append("Missing required mods: " + ", ".join(missing) + ".")
-        dup = sorted({m["name"] for m in data["mods"] if m.get("duplicate")})
-        if dup:
-            notes.append("Two copies enabled (the server may refuse to start): " + ", ".join(dup) + ".")
-        if data.get("hint"):
-            notes.append(data["hint"])
-        self.banner.configure(text="\n".join(notes))
+        from core.mods_view import summary
+        view = summary(data, checked)
+        missing = view["missing"]
         info = [x for x in (data.get("note"), ("Saved to: " + data["where"]) if data.get("where") else None) if x]
+        self.banner.configure(text="\n".join(view["warnings"]))
         self.info.configure(text="\n".join(info))
 
+        mods = data["mods"]
+        ups = view["updates"]
+        self.btn_check.configure(state="normal" if view["can_update"] else "disabled")
+        self.btn_update_all.configure(text="Update all (%d)" % ups if ups else "Update all",
+                                      state="normal" if view["can_update"] else "disabled",
+                                      fg_color=t["accent_blue"] if ups else t["border"])
+        self._status(view["status"])
+        if view["empty"]:
+            ctk.CTkLabel(self.list, text=view["empty"], anchor="w", text_color=t["text_light"]
+                         ).pack(fill="x", padx=10, pady=(10, 2))
+        if view["setup_note"]:
+            ctk.CTkLabel(self.list, text=view["setup_note"], anchor="w", justify="left", wraplength=800,
+                         text_color=t["text_muted"]).pack(fill="x", padx=10, pady=(6, 0))
         for s in data.get("setup") or []:
             ctk.CTkButton(self.list, text=s["label"], fg_color=t["accent_blue"],
                           command=lambda a=s["action"]: self._run("Working...",
@@ -155,17 +159,6 @@ class ModsPanel(ctk.CTkFrame):
             ctk.CTkButton(self.list, text="Install missing mods (%d)" % len(missing), fg_color=t["accent_blue"],
                           command=lambda: self._run("Installing missing mods...", self._do_deps)).pack(
                 anchor="w", padx=8, pady=(8, 4))
-
-        mods = data["mods"]
-        ups = sum(1 for m in mods if m.get("update_available"))
-        self.btn_update_all.configure(text="Update all (%d)" % ups if ups else "Update all")
-        if not mods:
-            self.status.configure(text="No mods yet." + (" Add one above." if caps.get("add") else ""))
-        else:
-            on = sum(1 for m in mods if m.get("enabled"))
-            self.status.configure(text="%d mod(s), %d on" % (len(mods), on)
-                                  + (", %d update(s) available" % ups if ups else (", all up to date" if checked else ""))
-                                  + (("   ·   " + data["folder"]) if data.get("folder") else ""))
         ordered = mods if caps.get("reorder") else sorted(mods, key=lambda m: (not m.get("enabled"), m["name"].lower()))
         for m in ordered:
             self._row(m, caps)
@@ -196,17 +189,28 @@ class ModsPanel(ctk.CTkFrame):
         ctk.CTkCheckBox(row, text="Include this server", variable=inc, fg_color=t["accent_blue"],
                         command=lambda: self._run("Saving...", lambda sid: self.mods.set_auto_update(
                             sid, inc.get(), user="gui"))).pack(side="left", padx=10)
-        ctk.CTkLabel(self.opts, text="Checked every few hours. 'Update automatically' updates during the nightly "
-                     "restart (worlds backed up first, old mods kept) and puts the old mods back if the server "
-                     "crashes afterwards. Mods set to 'Keep version' are never updated automatically or by Update "
-                     "all.", anchor="w", justify="left", wraplength=900, text_color=t["text_muted"],
+        ctk.CTkLabel(self.opts, text="Checked every few hours. 'Update automatically' updates at the nightly "
+                     "restart after a world backup, and puts the old mods back if the server then crashes. Mods "
+                     "set to 'Keep version' are never updated.", anchor="w", justify="left", wraplength=900, text_color=t["text_muted"],
                      font=("Segoe UI", 11)).pack(fill="x", pady=(0, 6))
+
+    def _status(self, text):
+        self.status.configure(text=text)
+        self._lines()
+
+    def _lines(self):
+        """Show the warning, note and status lines that have text, in that order."""
+        for w in (self.banner, self.info, self.status):
+            w.pack_forget()
+        for w, pady in ((self.banner, 0), (self.info, 0), (self.status, (0, 4))):
+            if w.cget("text"):
+                w.pack(fill="x", pady=pady)
 
     def _show(self, w, on):
         """Show/hide the add row, keeping it above the banner."""
         mapped = bool(w.winfo_manager())
         if on and not mapped:
-            w.pack(fill="x", pady=(0, 6), before=self.banner)
+            w.pack(fill="x", pady=(0, 6), before=self.msgs)
         elif not on and mapped:
             w.pack_forget()
 
@@ -338,7 +342,7 @@ class ModsPanel(ctk.CTkFrame):
             return
         self._busy = True
         sid = self.sid
-        self.status.configure(text=label)
+        self._status(label)
         for b in (self.btn_install, self.btn_update_all, self.btn_check):
             b.configure(state="disabled")
 
@@ -431,8 +435,8 @@ class ModsPanel(ctk.CTkFrame):
                                                   self.load()))
             return
         except Exception as e:
-            self.status.configure(text="Couldn't open the mod browser (%s) - showing a list instead." % e)
-        self.status.configure(text="Searching...")
+            self._status("Couldn't open the mod browser (%s) - showing a list instead." % e)
+        self._status("Searching...")
 
         def work():
             try:
@@ -444,11 +448,11 @@ class ModsPanel(ctk.CTkFrame):
 
     def _show_results(self, res, err):
         if err:
-            self.status.configure(text=err)
+            self._status(err)
             return
         t = self.t
         self._clear(self.list)
-        self.status.configure(text="%d result(s) - click Install, or go back to the installed list." % len(res))
+        self._status("%d result(s) - click Install, or go back to the installed list." % len(res))
         ctk.CTkButton(self.list, text="← Back to installed mods", fg_color=t["border"],
                       command=lambda: self.load()).pack(anchor="w", padx=8, pady=6)
         for r in res[:30]:

@@ -55,7 +55,7 @@ def open_web_panel_dialog(app, theme, base_dir):
                      font=("Bahnschrift SemiBold", 14, "bold")).pack(fill="x", padx=10, pady=(16, 2))
 
     def note(text):
-        ctk.CTkLabel(form, text=text, anchor="w", justify="left", wraplength=600,
+        ctk.CTkLabel(form, text=text, anchor="w", justify="left", wraplength=560,
                      text_color=theme["text_muted"]).pack(fill="x", padx=10, pady=(2, 4))
 
     def field(label, var, ph="", show=None):
@@ -67,7 +67,8 @@ def open_web_panel_dialog(app, theme, base_dir):
 
     ctk.CTkLabel(form, text="Web Panel", font=("Bahnschrift SemiBold", 18, "bold")).pack(pady=(12, 0))
     note("Let other admins in your Discord guild manage servers from any PC with a browser. "
-         "Only devices on your Tailscale network can reach it, and everyone signs in with Discord.")
+         "Only devices on your Tailscale network can reach it. People sign in with Discord, or with a "
+         "panel account made below (no Discord needed).")
 
     enabled_var = ctk.BooleanVar(value=mgr.get_setting("web_panel_enabled", False) is True)
     ctk.CTkCheckBox(form, text="Turn on the web panel", variable=enabled_var,
@@ -79,6 +80,17 @@ def open_web_panel_dialog(app, theme, base_dir):
                     variable=lan_var, fg_color=theme["accent_blue"]).pack(fill="x", padx=10, pady=(8, 0))
     note("Only private addresses (192.168.x, 10.x) get in - never the internet - and everyone still "
          "signs in with Discord. Use this PC's home address as the Panel URL (Detect fills it in).")
+    code_var = ctk.BooleanVar(value=mgr.get_setting("web_files_allow_code", False) is True)
+    ctk.CTkCheckBox(form, text="Let web admins add mod and plugin files (.jar, .dll, .cs, .lua)",
+                    variable=code_var, fg_color=theme["accent_blue"]).pack(fill="x", padx=10, pady=(8, 0))
+    note("Off by default. Those files run as code inside your game servers, so only turn this on if you "
+         "trust every admin. Programs and scripts (.exe, .bat, .ps1) can never be added from the web.")
+    mfa_var = ctk.BooleanVar(value=mgr.get_setting("web_admin_require_mfa", False) is True)
+    ctk.CTkCheckBox(form, text="Admins need two-step sign-in (2FA) on in Discord",
+                    variable=mfa_var, fg_color=theme["accent_blue"]).pack(fill="x", padx=10, pady=(8, 0))
+    note("An admin whose Discord account has no two-step sign-in only gets start, stop and console until "
+         "they turn it on. Protects your servers if someone's Discord password leaks. Everyone's roles are "
+         "also read again every 15 minutes, so taking a role away ends their access soon.")
 
     heading("Address")
     url_var = ctk.StringVar(value=cfg.get("panel_url", ""))
@@ -171,11 +183,212 @@ def open_web_panel_dialog(app, theme, base_dir):
          "backups and restores, updates, adding and removing servers. Server programs, folders, "
          "Steam login and tokens can only be changed here on this PC.")
 
+    heading("Panel accounts (sign in without Discord)")
+    note("A name and password for the web panel. Admins can do everything the panel offers; operators can "
+         "start, stop, restart and use the console. Add an authenticator app (Google Authenticator, Authy, "
+         "1Password and the like) so a stolen password alone can't get in.")
+    users_box = ctk.CTkFrame(form, fg_color="transparent")
+    users_box.pack(fill="x", padx=10)
+    secret_var = ctk.StringVar(value="")
+
+    def show_users(setup_for=None, secret=None):
+        from core import web_users
+        for w in users_box.winfo_children():
+            w.destroy()
+        rows = web_users.listing(mgr)
+        if not rows:
+            ctk.CTkLabel(users_box, text="No panel accounts yet.", anchor="w",
+                         text_color=theme["text_muted"]).pack(fill="x")
+        for u in rows:
+            r = ctk.CTkFrame(users_box, fg_color="transparent")
+            r.pack(fill="x", pady=1)
+            seen = (time.strftime("signed in %b %d %H:%M", time.localtime(u["last_login"]))
+                    if u.get("last_login") else "never signed in")
+            ctk.CTkLabel(r, text="%s  -  %s  -  %s  -  %s" % (
+                u["name"], u["role"], "authenticator on" if u.get("two_step") else "password only", seen),
+                anchor="w").pack(side="left", fill="x", expand=True)
+
+            def drop(name=u["name"]):
+                if not messagebox.askyesno("Panel accounts", "Delete the account \"%s\"? It's signed out "
+                                           "right away." % name, parent=dlg):
+                    return
+                if web_users.delete(mgr, name):
+                    mgr._audit("web_user_delete", "host", user="desktop", account=name)
+                show_users()
+
+            def flip(name=u["name"], role=u["role"]):
+                new = "operator" if role == "admin" else "admin"
+                web_users.set_role(mgr, name, new)
+                mgr._audit("web_user_role", "host", user="desktop", account=name, role=new)
+                show_users()
+
+            def two_step(name=u["name"], on=u.get("two_step")):
+                if on:
+                    if messagebox.askyesno("Panel accounts", "Turn off the authenticator app for \"%s\"? "
+                                           "The password alone will then sign in." % name, parent=dlg):
+                        web_users.stop_two_step(mgr, name)
+                        mgr._audit("web_user_2fa_off", "host", user="desktop", account=name)
+                    show_users()
+                    return
+                sec, _link = web_users.start_two_step(mgr, name)
+                show_users(setup_for=name, secret=sec)
+
+            def new_password(name=u["name"]):
+                show_users(setup_for="pw:" + name)
+            ctk.CTkButton(r, text="Delete", width=64, fg_color=theme["border"], command=drop).pack(side="right")
+            ctk.CTkButton(r, text="Turn off app" if u.get("two_step") else "Add app", width=92,
+                          fg_color=theme["border"], command=two_step).pack(side="right", padx=(0, 4))
+            ctk.CTkButton(r, text="Make operator" if u["role"] == "admin" else "Make admin", width=104,
+                          fg_color=theme["border"], command=flip).pack(side="right", padx=(0, 4))
+            ctk.CTkButton(r, text="Password", width=76, fg_color=theme["border"], command=new_password).pack(
+                side="right", padx=(0, 4))
+            if setup_for == u["name"] and secret:
+                box = ctk.CTkFrame(users_box, fg_color=theme["bg_dark"] if "bg_dark" in theme else "transparent")
+                box.pack(fill="x", pady=(2, 6))
+                secret_var.set(" ".join(secret[i:i + 4] for i in range(0, len(secret), 4)))
+                ctk.CTkLabel(box, text="In the authenticator app, add an account by typing this key "
+                             "(time-based), then type the 6-digit code it shows:", anchor="w", justify="left",
+                             wraplength=560).pack(fill="x", padx=8, pady=(6, 0))
+                ctk.CTkEntry(box, textvariable=secret_var, state="readonly").pack(fill="x", padx=8)
+                code_var = ctk.StringVar(value="")
+                cr = ctk.CTkFrame(box, fg_color="transparent")
+                cr.pack(fill="x", padx=8, pady=(4, 8))
+                ctk.CTkEntry(cr, textvariable=code_var, placeholder_text="6-digit code", width=140).pack(side="left")
+
+                def confirm(name=u["name"]):
+                    try:
+                        web_users.confirm_two_step(mgr, name, code_var.get())
+                    except ValueError as e:
+                        messagebox.showerror("Panel accounts", str(e), parent=dlg)
+                        return
+                    secret_var.set("")
+                    mgr._audit("web_user_2fa_on", "host", user="desktop", account=name)
+                    show_users()
+                ctk.CTkButton(cr, text="Turn on", width=80, fg_color=theme["accent_blue"], command=confirm).pack(
+                    side="left", padx=(8, 0))
+                ctk.CTkButton(cr, text="Cancel", width=70, fg_color=theme["border"],
+                              command=lambda: (secret_var.set(""), show_users())).pack(side="left", padx=(6, 0))
+            if setup_for == "pw:" + u["name"]:
+                pr = ctk.CTkFrame(users_box, fg_color="transparent")
+                pr.pack(fill="x", pady=(2, 6))
+                pw_var = ctk.StringVar(value="")
+                ctk.CTkEntry(pr, textvariable=pw_var, show="*", placeholder_text="new password (10+ characters)",
+                             width=240).pack(side="left")
+
+                def set_pw(name=u["name"]):
+                    try:
+                        web_users.set_password(mgr, name, pw_var.get())
+                    except ValueError as e:
+                        messagebox.showerror("Panel accounts", str(e), parent=dlg)
+                        return
+                    mgr._audit("web_user_password", "host", user="desktop", account=name)
+                    show_users()
+                ctk.CTkButton(pr, text="Save password", width=110, fg_color=theme["accent_blue"],
+                              command=set_pw).pack(side="left", padx=(8, 0))
+                ctk.CTkButton(pr, text="Cancel", width=70, fg_color=theme["border"],
+                              command=show_users).pack(side="left", padx=(6, 0))
+        if len(rows) >= web_users.MAX_USERS:
+            return
+        mk = ctk.CTkFrame(users_box, fg_color="transparent")
+        mk.pack(fill="x", pady=(6, 0))
+        uname_var, upw_var, urole_var = ctk.StringVar(value=""), ctk.StringVar(value=""), ctk.StringVar(value="operator")
+        ctk.CTkEntry(mk, textvariable=uname_var, placeholder_text="Name", width=140).pack(side="left")
+        ctk.CTkEntry(mk, textvariable=upw_var, show="*", placeholder_text="password (10+ characters)",
+                     width=190).pack(side="left", padx=(6, 0))
+        ctk.CTkSegmentedButton(mk, values=["operator", "admin"], variable=urole_var).pack(side="left", padx=(6, 0))
+
+        def make_user():
+            try:
+                u = web_users.create(mgr, uname_var.get(), upw_var.get(), urole_var.get(), by="desktop")
+            except ValueError as e:
+                messagebox.showerror("Panel accounts", str(e), parent=dlg)
+                return
+            mgr._audit("web_user_create", "host", user="desktop", account=u["name"], role=u["role"])
+            show_users()
+        ctk.CTkButton(mk, text="Make account", width=104, fg_color=theme["accent_blue"], command=make_user).pack(
+            side="left", padx=(6, 0))
+    show_users()
+
+    heading("Access keys for bots and scripts")
+    note("A key lets a Discord bot, a stream deck button or a script check, start, stop and restart "
+         "servers and send console commands through the panel without signing in. It can't change "
+         "settings, files, mods or backups. Each key is shown once - copy it when it appears.")
+    keys_box = ctk.CTkFrame(form, fg_color="transparent")
+    keys_box.pack(fill="x", padx=10)
+    shown_var = ctk.StringVar(value="")
+
+    def show_keys(made=None):
+        from core import api_keys
+        for w in keys_box.winfo_children():
+            w.destroy()
+        if made:
+            shown_var.set(made)
+            ctk.CTkLabel(keys_box, text="Copy this key now - Tofu won't show it again (also put on the clipboard):",
+                         anchor="w", text_color=theme["text_light"]).pack(fill="x", pady=(4, 0))
+            ctk.CTkEntry(keys_box, textvariable=shown_var, state="readonly").pack(fill="x", pady=(0, 6))
+            try:
+                app.clipboard_clear()
+                app.clipboard_append(made)
+            except Exception:
+                pass
+        names = {s["id"]: s.get("name") or s["id"] for s in mgr.load_servers() if s.get("id")}
+        rows = api_keys.listing(mgr)
+        if not rows:
+            ctk.CTkLabel(keys_box, text="No keys yet.", anchor="w", text_color=theme["text_muted"]).pack(fill="x")
+        for k in rows:
+            r = ctk.CTkFrame(keys_box, fg_color="transparent")
+            r.pack(fill="x", pady=1)
+            where = ", ".join(names.get(x, x) for x in k.get("servers") or []) or "every server"
+            used = (time.strftime("used %b %d %H:%M", time.localtime(k["last_used"]))
+                    + (" from " + k["last_ip"] if k.get("last_ip") else "")) if k.get("last_used") else "never used"
+            ctk.CTkLabel(r, text="%s  -  %s  -  %s" % (k["name"], where, used), anchor="w").pack(
+                side="left", fill="x", expand=True)
+
+            def drop(kid=k["id"], name=k["name"]):
+                if not messagebox.askyesno("Access keys", "Delete the key \"%s\"? Anything using it stops "
+                                           "working right away." % name, parent=dlg):
+                    return
+                if api_keys.delete(mgr, kid):
+                    mgr._audit("access_key_delete", "host", user="desktop", key=name)
+                show_keys()
+            ctk.CTkButton(r, text="Delete", width=70, fg_color=theme["border"], command=drop).pack(side="right")
+        if len(rows) >= api_keys.MAX_KEYS:
+            return
+        mk = ctk.CTkFrame(keys_box, fg_color="transparent")
+        mk.pack(fill="x", pady=(6, 0))
+        name_var = ctk.StringVar(value="")
+        ctk.CTkEntry(mk, textvariable=name_var, placeholder_text="Name, e.g. Status bot", width=200).pack(side="left")
+        picks = []
+        for sid, nm in names.items():
+            if str(sid).startswith("@"):
+                continue
+            v = ctk.BooleanVar(value=False)
+            picks.append((sid, v))
+            ctk.CTkCheckBox(mk, text=nm, variable=v, fg_color=theme["accent_blue"]).pack(side="left", padx=(8, 0))
+
+        def make():
+            try:
+                key, entry = api_keys.create(mgr, name_var.get(), [sid for sid, v in picks if v.get()], by="desktop")
+            except ValueError as e:
+                messagebox.showerror("Access keys", str(e), parent=dlg)
+                return
+            mgr._audit("access_key_create", "host", user="desktop", key=entry["name"],
+                       servers=", ".join(entry["servers"]) or "all")
+            show_keys(made=key)
+        ctk.CTkButton(mk, text="Make key", width=90, fg_color=theme["accent_blue"], command=make).pack(
+            side="left", padx=(8, 0))
+        ctk.CTkLabel(keys_box, text="None ticked = every server. Send the key as the header "
+                     "\"Authorization: Bearer <key>\" to the Panel URL + /api/status or /api/action.",
+                     anchor="w", justify="left", wraplength=600, text_color=theme["text_muted"]).pack(fill="x")
+    show_keys()
+
     heading("Setup steps")
     note(STEPS)
 
     btns = ctk.CTkFrame(dlg, fg_color="transparent")
     btns.pack(fill="x", padx=20, pady=12)
+    from core.window_fit import keep_on_screen
+    keep_on_screen(form, btns)
 
     def save():
         try:
@@ -213,6 +426,8 @@ def open_web_panel_dialog(app, theme, base_dir):
             mgr.set_setting("web_panel_enabled", bool(enabled_var.get()))
             mgr.set_setting("web_panel_port", port)
             mgr.set_setting("web_panel_allow_lan", bool(lan_var.get()))
+            mgr.set_setting("web_files_allow_code", bool(code_var.get()))
+            mgr.set_setting("web_admin_require_mfa", bool(mfa_var.get()))
         except Exception as e:
             messagebox.showerror("Web Panel", "Could not save: %s" % e, parent=dlg)
             return

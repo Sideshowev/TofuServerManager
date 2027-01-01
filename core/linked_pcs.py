@@ -65,6 +65,20 @@ def parse_code(code: str) -> Tuple[str, str]:
     return addr, m.group("key")
 
 
+# How long to wait for an answer from the other PC. Most actions answer at once; these do real work
+# there first (a graceful stop waits for the world to save, an update downloads). When the time runs
+# out the action is still going on that PC, which is not the same as the PC being off.
+ACTION_TIMEOUTS = {"server.start": 180, "server.stop": 360, "server.restart": 420, "server.update": 900,
+                   "server.check_update": 120, "backup.create": 900, "backup.restore": 900,
+                   "files.restore": 300, "files.restore_version": 300, "mods.install": 300,
+                   "mods.install_deps": 300, "mods.update": 600, "mods.check": 120, "mods.updates": 120,
+                   "ark.wipe_wild": 300, "ark.api_install": 300, "server.copy": 120}
+
+
+def action_timeout(action: str, default: float = 30) -> float:
+    return float(ACTION_TIMEOUTS.get(action, default))
+
+
 def allowed_actions() -> set:
     from core.web_auth import ROLE_PERMS
     return (set(ROLE_PERMS["admin"]) | {"link.hello"}) - NOT_OVER_LINK
@@ -268,8 +282,11 @@ class LinkServer:
             self._httpd = None
 
 
+FIREWALL_RULE = "Tofu linked PCs"
+
+
 def firewall_commands(port: int) -> List[str]:
-    name = "Tofu linked PCs"
+    name = FIREWALL_RULE
     return ['netsh advfirewall firewall delete rule name="%s"' % name,
             'netsh advfirewall firewall add rule name="%s" dir=in action=allow protocol=TCP localport=%d '
             'remoteip=LocalSubnet,100.64.0.0/10 profile=private,domain' % (name, port)]
@@ -296,6 +313,11 @@ class LinkClient:
                 return json.loads(e.read().decode() or "{}")
             except Exception:
                 return {"success": False, "error": "HTTP %s" % e.code}
+        except (socket.timeout, TimeoutError):
+            # connected and asked, but no answer yet: the other PC is busy with it, not off
+            return {"success": False, "pending": True,
+                    "error": "%s is still working on it (no answer within %d seconds). Check the server list "
+                             "in a minute to see how it went." % (self.address, int(timeout))}
         except (urllib.error.URLError, OSError, socket.timeout) as e:
             reason = getattr(e, "reason", e)
             return {"success": False, "error": "Can't reach %s (%s) - is it on, with Tofu's Watchdog running?"
@@ -450,12 +472,14 @@ class Fleet:
         m = re.match(r"^@([a-z0-9-]+)/(.+)$", str(sid or ""))
         return (m.group(1), m.group(2)) if m else None
 
-    def call(self, sid: str, action: str, params: Optional[dict] = None, timeout: float = 30) -> dict:
+    def call(self, sid: str, action: str, params: Optional[dict] = None, timeout: Optional[float] = None) -> dict:
         """Run an action for a remote server ("@pc/server"). Returns the data or raises."""
         parts = self.split(sid)
         if not parts:
             raise ValueError("Not a server on a linked PC")
         pid, rid = parts
+        if timeout is None:
+            timeout = action_timeout(action)
         r = self._client(pid).call(action, dict(params or {}, server_id=rid), timeout=timeout)
         if not r.get("success"):
             raise RuntimeError(r.get("error") or "The linked PC said no")

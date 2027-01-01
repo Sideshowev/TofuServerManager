@@ -1,5 +1,6 @@
 """Live console: follows a server's log as it is written, with a filter,
-colour for errors/warnings, and a command box with history (Up/Down).
+colour for errors/warnings, and a command box with history (Up/Down) that is kept
+per server across restarts. "Search logs" opens ui/log_search_window.py.
 """
 
 from __future__ import annotations
@@ -13,6 +14,9 @@ from typing import Callable, Optional
 import customtkinter as ctk
 
 MAX_LINES = 5000
+CMD_HINT = "Type a server command and press Enter (e.g. /announce Hello)"
+CMD_OFF_HINT = "Start the server to send it commands"
+CMD_NONE_HINT = "This server doesn't take commands from Tofu right now"
 ERROR_RE = re.compile(r"\b(error|exception|fatal|crash(ed)?|failed)\b", re.IGNORECASE)
 WARN_RE = re.compile(r"\b(warn(ing)?)\b", re.IGNORECASE)
 
@@ -72,8 +76,12 @@ class LiveConsole(ctk.CTkFrame):
     def __init__(self, master, theme: dict, get_log_path: Callable[[str], Optional[str]],
                  send_command: Callable[[str, str], None], schedule: Callable,
                  get_quick: Optional[Callable[[str], list]] = None,
-                 get_players: Optional[Callable[[str], list]] = None):
+                 get_players: Optional[Callable[[str], list]] = None,
+                 get_history: Optional[Callable[[str], list]] = None,
+                 open_search: Optional[Callable[[str], None]] = None):
         super().__init__(master, fg_color="transparent")
+        self.get_history = get_history
+        self.open_search = open_search
         self.theme = theme
         self.get_log_path = get_log_path
         self.send_command = send_command
@@ -101,6 +109,10 @@ class LiveConsole(ctk.CTkFrame):
                         fg_color=theme["accent_blue"], command=self._rerender).pack(side="left", padx=(12, 0))
         ctk.CTkButton(bar, text="Clear", width=70, fg_color=theme["border"],
                       command=self._clear).pack(side="right")
+        if open_search:
+            ctk.CTkButton(bar, text="Search logs", width=100, fg_color=theme["border"],
+                          command=lambda: self.server_id and self.open_search(self.server_id)).pack(side="right",
+                                                                                                    padx=(0, 6))
         self.path_lbl = ctk.CTkLabel(bar, text="", text_color=theme["text_muted"], font=("Segoe UI", 10))
         self.path_lbl.pack(side="right", padx=8)
 
@@ -114,6 +126,10 @@ class LiveConsole(ctk.CTkFrame):
         self.text.tag_configure("error", foreground="#f87171")
         self.text.tag_configure("warn", foreground="#fbbf24")
         self.text.tag_configure("cmd", foreground=theme["accent_gold"])
+        # says why the box is empty instead of leaving a blank black area
+        self.empty_lbl = tk.Label(self.text, text="", bg=theme["code_bg"], fg=theme["text_muted"],
+                                  font=("Segoe UI", 11))
+        self._update_empty()
 
         row = ctk.CTkFrame(self, fg_color="transparent")
         row.pack(fill="x", pady=(6, 0))
@@ -122,8 +138,7 @@ class LiveConsole(ctk.CTkFrame):
                                             command=self._pick_quick)
         self.cmd_var = ctk.StringVar(value="")
         self.cmd_entry = ctk.CTkEntry(row, textvariable=self.cmd_var,
-                                      placeholder_text="Type a server command and press Enter "
-                                      "(e.g. /announce Hello)")
+                                      placeholder_text=CMD_HINT)
         self.cmd_entry.pack(side="left", fill="x", expand=True)
         self.cmd_entry.bind("<Return>", lambda e: self._send())
         self.cmd_entry.bind("<Up>", lambda e: self._hist(-1))
@@ -142,6 +157,13 @@ class LiveConsole(ctk.CTkFrame):
         self.server_id = server_id
         self._clear()
         self._load_quick(server_id)
+        self._history, self._hpos = [], 0
+        if server_id and self.get_history:
+            try:
+                self._history = list(self.get_history(server_id))[-60:]
+            except Exception:
+                self._history = []
+            self._hpos = len(self._history)
         if server_id:
             sid = server_id
             self._follower = LogFollower(lambda: self.get_log_path(sid),
@@ -190,13 +212,30 @@ class LiveConsole(ctk.CTkFrame):
         self.cmd_var.set(cmd)
         self.cmd_entry.focus_set()
 
-    def set_console_enabled(self, enabled: bool):
+    def set_console_enabled(self, enabled: bool, running: bool = False, why: str = ""):
         state = "normal" if enabled else "disabled"
+        hint = CMD_HINT if enabled else (why or CMD_NONE_HINT) if running else CMD_OFF_HINT
         try:
-            self.cmd_entry.configure(state=state)
+            self.cmd_entry.configure(state=state, placeholder_text=hint)
             self.send_btn.configure(state=state)
         except Exception:
             pass
+
+    def empty_text(self) -> str:
+        """What the empty box says: nothing yet, or nothing that matches the filter."""
+        if not self._lines:
+            return "Nothing here yet - the server's output shows up here while it runs."
+        if self.text.index("end-1c") == "1.0":
+            return "No lines match the filter."
+        return ""
+
+    def _update_empty(self):
+        msg = self.empty_text()
+        self.empty_lbl.configure(text=msg)
+        if msg:
+            self.empty_lbl.place(relx=0.5, rely=0.4, anchor="center")
+        else:
+            self.empty_lbl.place_forget()
 
     # -- rendering ----------------------------------------------------------------
     def _matches(self, line: str) -> bool:
@@ -223,6 +262,7 @@ class LiveConsole(ctk.CTkFrame):
     def _append(self, lines):
         shown = [l for l in lines if self._matches(l)]
         if not shown:
+            self._update_empty()
             return
         self.text.configure(state="normal")
         for l in shown:
@@ -233,6 +273,7 @@ class LiveConsole(ctk.CTkFrame):
         self.text.configure(state="disabled")
         if self.follow_var.get():
             self.text.see("end")
+        self._update_empty()
 
     def _receive(self, sid, lines, reset):
         if sid != self.server_id:
@@ -259,13 +300,14 @@ class LiveConsole(ctk.CTkFrame):
         self.text.configure(state="normal")
         self.text.delete("1.0", "end")
         self.text.configure(state="disabled")
+        self._update_empty()
 
     # -- commands -------------------------------------------------------------------
     def _send(self):
         cmd = self.cmd_var.get().strip()
         if not cmd or not self.server_id:
             return
-        self._history.append(cmd)
+        self._history = [c for c in self._history if c != cmd] + [cmd]
         self._hpos = len(self._history)
         self.cmd_var.set("")
         self._append(["> " + cmd])

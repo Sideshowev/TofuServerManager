@@ -195,6 +195,8 @@ def open_nightly_dialog(app, theme):
 
     btns = ctk.CTkFrame(dlg, fg_color="transparent")
     btns.pack(fill="x", padx=16, pady=(4, 14))
+    from core.window_fit import keep_on_screen
+    keep_on_screen(body, btns)
     ctk.CTkButton(btns, text="Close", fg_color="transparent", border_width=1, border_color=t["border"],
                   command=dlg.destroy).pack(side="right")
     ctk.CTkButton(btns, text="Save", fg_color=t["success"], command=save).pack(side="right", padx=6)

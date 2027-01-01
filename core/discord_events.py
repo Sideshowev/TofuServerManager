@@ -131,10 +131,8 @@ class EventStore:
 
     def _save(self, events: Dict[str, dict]):
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
-        tmp = self.path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump({"events": events}, f, indent=1)
-        os.replace(tmp, self.path)
+        from core import safe_write
+        safe_write.write_text(self.path, json.dumps({"events": events}, indent=1))
 
     def all(self) -> Dict[str, dict]:
         with self._lock:

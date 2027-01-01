@@ -80,7 +80,7 @@ def command(host: str, port: int, password: str, cmd: str, timeout: float = 8.0)
                     break
                 continue
             return data.decode("utf-8", "replace").strip()
-        if total and parts:
+        if total and len(parts) >= total:
             return b"".join(parts[i] for i in sorted(parts)).decode("utf-8", "replace").strip()
         if total is None:
             # many commands (say, #lock) send an empty acknowledgement or nothing

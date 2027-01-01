@@ -19,6 +19,7 @@ so they are never opened in the firewall or forwarded.
 
 from __future__ import annotations
 
+import os
 import re
 from typing import Dict, List, Optional
 
@@ -26,8 +27,12 @@ PAL = ("{palini}", "/Script/Pal.PalGameWorldSettings", "OptionSettings")
 CONAN_GAME = "ConanSandbox/Saved/Config/WindowsServer/Game.ini"
 
 
-def _r(role, label, default, where, span=1, local=False, step=None, also=()):
+def _r(role, label, default, where, span=1, local=False, step=None, also=(), override=None, fallback=None):
+    """override: a launch option that beats ``where`` when it's there (Vintage Story's --port
+    beats serverconfig.json). fallback: where the game looks when ``where`` isn't set (ARK reads
+    GameUserSettings.ini when the launch options have no -Port)."""
     return {"role": role, "label": label, "default": default, "where": where, "span": span,
+            "override": override, "fallback": fallback,
             "local": local, "step": step, "also": list(also)}
 
 
@@ -35,12 +40,19 @@ _SRCDS = [_r("game", "Game", 27015, ("launch", "-port", " "), span=1, step=2)]
 _ARMA = [_r("game", "Game", 2302, ("launch", "-port", "="), span=5, step=10),
          _r("rcon", "RCON (BattlEye)", 2310, ("be", "RConPort"), local=True)]
 
+ARK_GUS = "ShooterGame/Saved/Config/WindowsServer/GameUserSettings.ini"
+
 SPECS: Dict[str, List[dict]] = {
-    "2430930": [_r("game", "Game", 7777, ("ark", "Port"), step=2),
-                _r("rcon", "RCON", 27020, ("ark", "RCONPort"), local=True)],
-    "376030": [_r("game", "Game", 7777, ("ark", "Port"), span=2),
-               _r("query", "Query", 27015, ("ark", "QueryPort"), step=2),
-               _r("rcon", "RCON", 27020, ("ark", "RCONPort"), local=True)],
+    "2430930": [_r("game", "Game", 7777, ("ark", "Port"), step=2,
+                   fallback=("ini", ARK_GUS, "SessionSettings", "Port")),
+                _r("rcon", "RCON", 27020, ("ark", "RCONPort"), local=True,
+                   fallback=("ini", ARK_GUS, "ServerSettings", "RCONPort"))],
+    "376030": [_r("game", "Game", 7777, ("ark", "Port"), span=2,
+                  fallback=("ini", ARK_GUS, "SessionSettings", "Port")),
+               _r("query", "Query", 27015, ("ark", "QueryPort"), step=2,
+                  fallback=("ini", ARK_GUS, "SessionSettings", "QueryPort")),
+               _r("rcon", "RCON", 27020, ("ark", "RCONPort"), local=True,
+                  fallback=("ini", ARK_GUS, "ServerSettings", "RCONPort"))],
     "2394010": [_r("game", "Game", 8211, ("launch", "-port", "="), step=2,
                    also=[("ini_tuple",) + PAL + ("PublicPort",)]),
                 _r("query", "Query", 27015, ("launch", "-QueryPort", "="), step=2),
@@ -73,12 +85,13 @@ SPECS: Dict[str, List[dict]] = {
                _r("query", "Query", 28017, ("launch", "+server.queryport", " ")),
                _r("rcon", "RCON", 28016, ("launch", "+rcon.port", " "), local=True),
                _r("app", "Rust+ app", 28082, ("launch", "+app.port", " "))],
-    "294420": [_r("game", "Game", 26900, ("xml_prop", "serverconfig.xml", "ServerPort"), span=4, step=10),
-               _r("telnet", "Telnet", 8081, ("xml_prop", "serverconfig.xml", "TelnetPort"), local=True)],
+    "294420": [_r("game", "Game", 26900, ("xml_prop", "{sdtdcfg}", "ServerPort"), span=4, step=10),
+               _r("telnet", "Telnet", 8081, ("xml_prop", "{sdtdcfg}", "TelnetPort"), local=True)],
     "380870": [_r("game", "Game", 16261, ("launch", "-port", " ")),
                _r("udp", "Direct UDP", 16262, ("launch", "-udpport", " ")),
                _r("rcon", "RCON", 27015, ("ini", "{pzini}", None, "RCONPort"), local=True)],
-    "vintage-story": [_r("game", "Game", 42420, ("json", "{data}/serverconfig.json", "Port"))],
+    "vintage-story": [_r("game", "Game", 42420, ("json", "{data}/serverconfig.json", "Port"),
+                         override=("flag", "--port"))],
     "minecraft": [_r("game", "Game", 25565, ("ini", "server.properties", None, "server-port")),
                   _r("rcon", "RCON", 25575, ("ini", "server.properties", None, "rcon.port"), local=True)],
     "2278520": [_r("game", "Game", 15637, ("json", "enshrouded_server.json", "queryPort"))],
@@ -91,6 +104,63 @@ SPECS: Dict[str, List[dict]] = {
                _r("beacon", "Beacon", 15000, ("bare", "beaconport")),
                _r("rcon", "RCON", 21114, ("ini", "SquadGame/ServerConfig/Rcon.cfg", None, "Port"), local=True)],
     "4020": _SRCDS, "730": _SRCDS, "740": _SRCDS, "232250": _SRCDS, "222860": _SRCDS,
+    # Round 133: games whose port goes on the launch line (checked against each game's guide)
+    "220070": [_r("game", "Game", 7777, ("launch", "-Port", "="), step=2)],          # Chivalry
+    "4940": [_r("game", "Game", 27015, ("launch", "-port", " "), span=2, step=2)],   # Natural Selection 2
+    "3809400": [_r("game", "Game", 7777, ("launch", "-port", "="), step=2)],         # StarRupture
+    "3937860": [_r("game", "Game", 7777, ("launch", "-Port", "="), step=2)],         # Voyagers of Nera
+    "1420710": [_r("game", "Game", 7777, ("launch", "-Port", "="), step=2)],         # Night of the Dead
+    "2728330": [_r("game", "Game", 7777, ("launch", "-port", "="), step=2)],         # HumanitZ
+    "2329680": [_r("game", "Game", 7777, ("launch", "-Port", "="), step=2)],         # No One Survived
+    "1348640": [_r("game", "Game", 7777, ("launch", "-port", "="), step=2)],         # Frozen Flame
+    "439660": [_r("game", "Game", 7777, ("launch", "-Port", "="), step=2)],          # Tower Unite
+    "2662210": [_r("game", "Game", 7777, ("launch", "-Port", "="), step=2)],         # Astro Colony
+    "476400": [_r("game", "Game", 7777, ("bare", "Port"), step=2)],                  # Ground Branch
+    "3796810": [_r("game", "Game", 7777, ("launch", "-port", "="), step=2)],         # Nightingale
+    "1512690": [_r("game", "Game", 7777, ("launch", "-PORT", "="), step=2)],         # Renown
+    "920720": [_r("game", "Game", 5555, ("launch", "-port", "="), step=2)],          # Last Oasis
+    "2131400": [_r("game", "Game", 7777, ("launch", "-Port", "="), step=2)],         # VEIN
+    "2612550": [_r("game", "Game", 5001, ("launch", "-port", "="), step=2)],         # The Front
+    "2227360": [_r("game", "Game", 7777, ("launch", "-port", " "), step=2)],         # Plains of Pain
+    "1794810": [_r("game", "Game", 11888, ("launch", "-Port", "="), step=2),
+                _r("query", "Query", 12888, ("launch", "-QueryPort", "="))],         # Myth of Empires
+    "33905": [_ARMA[0]], "33935": [_ARMA[0]],                                        # Arma 2 and OA
+    "600760": [_r("game", "Game", 27016, ("settings_arg", "GamePort"), span=1, step=2),
+               _r("update", "Update", 27015, ("settings_arg", "UpdatePort"))],       # Stationeers
+    "105600": [_r("game", "Game", 7777, ("launch", "-port", " "))],                  # Terraria
+    "405100": [_r("game", "Game", 12871, ("exec", "host"), step=2)],                 # Hurtworld
+    # Round 135
+    "1430110": [_r("game", "Game (UDP)", 9231, ("json", "server/cfg/configuration.json", "udpPort")),
+                _r("tcp", "Game (TCP)", 9232, ("json", "server/cfg/configuration.json", "tcpPort"))],  # ACC
+    "565060": [_r("game", "Game", 27000, ("launch", "--port", " "))],                # Avorion
+    "2239530": [_r("game", "Game", 27015, ("sii", "{truckhome}/server_config.sii", "connection_dedicated_port")),
+                _r("query", "Query", 27016, ("sii", "{truckhome}/server_config.sii", "query_dedicated_port"))],
+    "1948160": [_r("game", "Game", 27015, ("sii", "{truckhome}/server_config.sii", "connection_dedicated_port")),
+                _r("query", "Query", 27016, ("sii", "{truckhome}/server_config.sii", "query_dedicated_port"))],
+    # Round 136: Assetto Corsa uses one number for UDP and TCP
+    "302550": [_r("game", "Game (UDP and TCP)", 9600, ("ini", "{exedir}/cfg/server_cfg.ini", "SERVER", "UDP_PORT"),
+                  also=[("ini", "{exedir}/cfg/server_cfg.ini", "SERVER", "TCP_PORT")]),
+               _r("http", "Lobby (HTTP)", 8081, ("ini", "{exedir}/cfg/server_cfg.ini", "SERVER", "HTTP_PORT"))],
+}
+
+# Programs that tell Tofu which ports a server uses when it has no Steam app id, or whose
+# app id isn't listed above (every Source and Half-Life engine game takes -port).
+EXE_SPECS: Dict[str, List[dict]] = {
+    "srcds.exe": _SRCDS, "srcds_win64.exe": _SRCDS, "contagionds.exe": _SRCDS, "ndsrv.exe": _SRCDS,
+    "hlds.exe": _SRCDS, "svends.exe": _SRCDS,
+    "terrariaserver.exe": [_r("game", "Game", 7777, ("launch", "-port", " "))],
+    "tshock.server.exe": [_r("game", "Game", 7777, ("launch", "-port", " "))],
+    "start-tmodloaderserver.bat": [_r("game", "Game", 7777, ("launch", "-port", " "))],
+    "pathoftitansserver.exe": [_r("game", "Game", 7777, ("launch", "-Port", "="), step=2)],
+    # Round 136
+    "mta server.exe": [_r("game", "Game", 22003, ("xml_el", "{exedir}/mods/deathmatch/mtaserver.conf", "serverport")),
+                       _r("http", "Web (HTTP)", 22005, ("xml_el", "{exedir}/mods/deathmatch/mtaserver.conf",
+                                                         "httpport"))],
+    "omp-server.exe": [_r("game", "Game", 7777, ("json", "{exedir}/config.json", "network.port"))],
+    "ragemp-server.exe": [_r("game", "Game", 22005, ("json", "{exedir}/conf.json", "port"))],
+    "beammp-server.exe": [_r("game", "Game", 30814, ("toml", "{exedir}/ServerConfig.toml", "General.Port"))],
+    "altv-server.exe": [_r("game", "Game", 7788, ("toml", "{exedir}/server.toml", "port"))],
+    "ddnet-server.exe": [_r("game", "Game", 8303, ("convar", "{exedir}/data/autoexec_server.cfg", "sv_port"))],
 }
 ALIASES = {"108600": "380870", "1890870": "1874900", "346110": "376030"}
 LOW, HIGH = 1024, 65000
@@ -113,7 +183,15 @@ def key_for(srv: dict) -> Optional[str]:
 
 def spec(srv: dict) -> Optional[List[dict]]:
     k = key_for(srv)
-    return SPECS.get(k) if k else None
+    if k and k in SPECS:
+        return SPECS[k]
+    if k in (None, "") or str(srv.get("appId") or "") == k:
+        try:
+            from core.quick_settings import _exe_name
+            return EXE_SPECS.get(_exe_name(srv))
+        except Exception:
+            return None
+    return None
 
 
 def _int(v) -> Optional[int]:
@@ -137,6 +215,18 @@ def _bare_set(args: str, key: str, value) -> str:
     if rx.search(args or ""):
         return rx.sub(lambda m: m.group(1) + "%s=%s" % (key, value), args, count=1)
     return ((args or "") + " %s=%s" % (key, value)).strip()
+
+
+def _flag_get(args: str, flag: str) -> Optional[str]:
+    m = re.search(r'(?i)(?:^|\s)%s(?:=|\s+)"?([^"\s]+)' % re.escape(flag), args or "")
+    return m.group(1) if m else None
+
+
+def _flag_set(args: str, flag: str, value) -> str:
+    rx = re.compile(r'(?i)((?:^|\s)%s(?:=|\s+))"?[^"\s]+"?' % re.escape(flag))
+    if rx.search(args or ""):
+        return rx.sub(lambda m: m.group(1) + str(value), args, count=1)
+    return ((args or "") + " %s %s" % (flag, value)).strip()
 
 
 def _ark_get(args: str, key: str) -> Optional[str]:
@@ -166,6 +256,8 @@ def _ark_set(srv: dict, key: str, value) -> str:
 def read_port(srv: dict, where) -> Optional[int]:
     kind = where[0]
     try:
+        if kind == "flag":
+            return _int(_flag_get(srv.get("launchArgs") or "", where[1]))
         if kind == "ark":
             return _int(_ark_get(srv.get("launchArgs") or "", where[1]))
         if kind == "bare":
@@ -179,10 +271,23 @@ def read_port(srv: dict, where) -> Optional[int]:
         return None
 
 
+# Blocks a game only reads when the owner has switched that feature on. Writing just a
+# port into one would make a half-filled block (Arma Reforger refuses to start with an
+# "rcon" block that has no password), so the port waits until the feature is set up.
+OPTIONAL_BLOCKS = ("rcon",)
+
+
+class NotSwitchedOn(Exception):
+    """The port belongs to a feature that isn't switched on in the game's config yet."""
+
+
 def write_port(srv: dict, where, port: int):
     """Write one port. Launch-option kinds update srv["launchArgs"] in place.
     Raises FileNotFoundError when the game hasn't made its config file yet."""
     kind = where[0]
+    if kind == "flag":
+        srv["launchArgs"] = _flag_set(srv.get("launchArgs") or "", where[1], int(port))
+        return
     if kind == "ark":
         srv["launchArgs"] = _ark_set(srv, where[1], int(port))
         return
@@ -193,10 +298,53 @@ def write_port(srv: dict, where, port: int):
         from core import rcon_setup
         rcon_setup.be_write(srv, {where[1]: str(port)})
         return
+    if kind == "json" and "." in (where[2] or "") and where[2].split(".")[0] in OPTIONAL_BLOCKS:
+        from core import quick_settings
+        path = quick_settings._resolve(srv, where[1])
+        if os.path.isfile(path):
+            data = quick_settings._json_load(path)
+            if not isinstance(data, dict) or not isinstance(data.get(where[2].split(".")[0]), dict):
+                raise NotSwitchedOn(where[2].split(".")[0])
     from core.quick_settings import write_value
     res = write_value(srv, where, str(int(port)), "int")
     if res and res[0] == "args":
         srv["launchArgs"] = res[1]
+
+
+def read_row(srv: dict, r: dict) -> Optional[int]:
+    """The port the game will really use for one spec row: a launch option that overrides
+    the file wins, then the usual place, then where the game looks when that isn't set."""
+    if r.get("override"):
+        p = read_port(srv, r["override"])
+        if p is not None:
+            return p
+    p = read_port(srv, r["where"])
+    if p is None and r.get("fallback"):
+        p = read_port(srv, r["fallback"])
+    return p
+
+
+def write_row(srv: dict, r: dict, port: int):
+    """Write one spec row everywhere the game could read it, so the game really uses it.
+    Raises FileNotFoundError / NotSwitchedOn like write_port."""
+    if r.get("override") and read_port(srv, r["override"]) is not None:
+        write_port(srv, r["override"], port)          # the launch option is what the game obeys
+        try:
+            write_port(srv, r["where"], port)          # keep the file the same, so nothing disagrees
+        except Exception:
+            pass
+    else:
+        try:
+            write_port(srv, r["where"], port)
+        except FileNotFoundError:
+            if not r.get("override"):
+                raise
+            write_port(srv, r["override"], port)      # no config file yet: the launch option works now
+    for extra in r.get("also") or []:
+        try:
+            write_port(srv, extra, port)
+        except Exception:
+            pass
 
 
 # --------------------------------------------------------------------------- #
@@ -211,7 +359,7 @@ def rows(mgr, srv: dict) -> List[dict]:
     out = []
     if sp:
         for r in sp:
-            port, source = read_port(srv, r["where"]), "set"
+            port, source = read_row(srv, r), "set"
             if port is None and _int(pending.get(r["role"])):
                 port, source = _int(pending.get(r["role"])), "pending"
             if port is None and r["role"] == "game" and _int(srv.get("port")) and r["where"][0] not in (
@@ -375,14 +523,11 @@ def apply(mgr, server_id: str, wanted: Optional[dict] = None, user: str = "syste
         if old.get("source") == "default" and port == r["default"] and role not in pending:
             continue          # the game uses this port anyway
         try:
-            write_port(srv, r["where"], port)
-            for extra in r.get("also") or []:
-                try:
-                    write_port(srv, extra, port)
-                except Exception:
-                    pass
+            write_row(srv, r, port)
             pending.pop(role, None)
             written.append(r["label"])
+        except NotSwitchedOn:
+            pending.pop(role, None)          # set up when the feature is switched on
         except FileNotFoundError:
             pending[role] = port
             pending_l.append(r["label"])
@@ -409,6 +554,32 @@ def apply(mgr, server_id: str, wanted: Optional[dict] = None, user: str = "syste
     if changed or written:
         mgr._audit("ports_set", server_id, user=user, ports=eff)
     return {"ports": eff, "written": written, "pending": pending_l, "errors": errors, "changed": changed}
+
+
+def set_game_port(mgr, server_id: str, port: int, user: str = "system") -> Optional[dict]:
+    """The "Game port" field was changed (Edit Server, web panel). For a game whose port
+    lives in its launch options or settings file, writing only the field changed nothing
+    the game reads - so write it where the game looks. A running server gets it right
+    before its next start. None for games that take the field itself."""
+    srv = mgr.get_server(server_id)
+    if not srv or not any(r["role"] == "game" for r in (spec(srv) or [])):
+        return None
+    port = _int(port)
+    if not port or not (LOW <= port <= HIGH):
+        raise ValueError("Ports must be between %d and %d" % (LOW, HIGH))
+    if mgr.is_running(server_id):
+        servers = mgr.load_servers()
+        live = next((s for s in servers if s.get("id") == server_id), None)
+        if live is None:
+            return None
+        pending = dict(live.get("portsPending") or {})
+        pending["game"] = port
+        live["portsPending"] = pending
+        live["port"] = port
+        mgr.save_servers(servers)
+        return {"pending": ["Game port"], "ports": {"game": port}, "written": [], "errors": [],
+                "changed": True, "note": "The new port is used from the next start."}
+    return apply(mgr, server_id, wanted={"game": port}, user=user)
 
 
 def setup_new(mgr, server_id: str, pinned_game: Optional[int] = None) -> Optional[dict]:
@@ -440,14 +611,11 @@ def apply_pending(mgr, srv: dict) -> List[str]:
             left.pop(role, None)
             continue
         try:
-            write_port(live, r["where"], int(port))
-            for extra in r.get("also") or []:
-                try:
-                    write_port(live, extra, int(port))
-                except Exception:
-                    pass
+            write_row(live, r, int(port))
             left.pop(role, None)
             done.append(r["label"])
+        except NotSwitchedOn:
+            left.pop(role, None)
         except Exception:
             pass
     if done:
@@ -462,30 +630,48 @@ def apply_pending(mgr, srv: dict) -> List[str]:
 
 def fix_all(mgr, user: str = "system", check_os: bool = True) -> dict:
     """Move servers off each other's ports. Running servers keep theirs; otherwise
-    the first server in the list keeps its ports and later ones move."""
+    the first server in the list keeps its ports and later ones move.
+
+    Every server that keeps its ports is decided first, and only then are new ports
+    picked for the ones that move - so a moved server can't land on the ports of a
+    server further down the list (that made a fresh clash, or moved a server that was fine)."""
     servers = [s for s in mgr.load_servers() if s.get("id")]
     clashing = {i for pair in clash_pairs(mgr) for i in pair["ids"]}
     order = sorted(servers, key=lambda s: (not mgr.is_running(s["id"]),))
-    taken: set = set()
+    keep: set = set()
+    movers = []
     moved, skipped = [], []
     for s in order:
         my = rows(mgr, s)
         mine = {p for r in my for p in _ports_of(r)}
         overlaps_self = len(mine) != sum(len(_ports_of(r)) for r in my)
-        if s["id"] not in clashing or (not (mine & taken) and not overlaps_self):
-            taken |= mine
+        if s["id"] not in clashing or (not (mine & keep) and not overlaps_self):
+            keep |= mine
             continue
         if mgr.is_running(s["id"]):
             skipped.append({"id": s["id"], "name": s.get("name"), "reason": "running"})
-            taken |= mine
+            keep |= mine
             continue
         if not spec(s):
             skipped.append({"id": s["id"], "name": s.get("name"),
                             "reason": "Tofu doesn't know where this game keeps its ports - change them by hand"})
-            taken |= mine
+            keep |= mine
             continue
+        movers.append(s)
+    # a mover keeps the ports that only it uses (Rag's free game port stays even though its
+    # RCON port clashes), so hold those back from the other movers too
+    use = usage(mgr)
+    own: Dict[str, set] = {}
+    for s in movers:
+        own[s["id"]] = set()
+        for r in rows(mgr, s):
+            block = set(_ports_of(r))
+            if not (block & keep) and all({u["id"] for u in use.get(p, [])} <= {s["id"]} for p in block):
+                own[s["id"]] |= block
+    taken = set(keep).union(*own.values()) if own else set(keep)
+    for s in movers:
         try:
-            target = plan(mgr, s, taken=taken, check_os=check_os)
+            target = plan(mgr, s, taken=taken - own[s["id"]], check_os=check_os)
             res = apply(mgr, s["id"], wanted=target, user=user, check_os=check_os)
             moved.append({"id": s["id"], "name": s.get("name"), "ports": res["ports"],
                           "pending": res["pending"], "errors": res["errors"]})
@@ -493,7 +679,7 @@ def fix_all(mgr, user: str = "system", check_os: bool = True) -> dict:
             taken |= {p for r in rows(mgr, fresh) for p in _ports_of(r)}
         except Exception as e:
             skipped.append({"id": s["id"], "name": s.get("name"), "reason": str(e)})
-            taken |= mine
+            taken |= {p for r in rows(mgr, s) for p in _ports_of(r)}
     return {"moved": moved, "skipped": skipped, "left": clash_pairs(mgr)}
 
 

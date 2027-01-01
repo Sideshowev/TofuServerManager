@@ -29,6 +29,10 @@ class LocalPlayers:
     def set_allow_on(self, sid, on):
         return PA.set_allow_on(self.mgr, sid, on, by="gui")
 
+    def kick(self, sid, fn, name, pid, reason):
+        from core import player_kick
+        return getattr(player_kick, fn)(self.mgr, sid, name=name, pid=pid, reason=reason, by="gui")["text"]
+
 
 class RemotePlayers:
     """A server on a linked PC (core/linked_pcs.py)."""
@@ -47,6 +51,11 @@ class RemotePlayers:
 
     def set_allow_on(self, sid, on):
         return self.fleet.call(sid, "players.allow_on", {"on": on})
+
+    def kick(self, sid, fn, name, pid, reason):
+        r = self.fleet.call(sid, "players.kick" if fn == "kick" else "players.ban_online",
+                            {"name": name, "id": pid, "reason": reason})
+        return r.get("text") or "Done"
 
 
 class PlayersWindow(ctk.CTkToplevel):
@@ -67,7 +76,7 @@ class PlayersWindow(ctk.CTkToplevel):
         self.sub.pack(fill="x", padx=18)
         self.tabs = ctk.CTkSegmentedButton(self, values=[], command=self._pick_tab)
         self.tabs.pack(fill="x", padx=16, pady=(8, 4))
-        self.top = ctk.CTkFrame(self, fg_color="transparent")
+        self.top = ctk.CTkFrame(self, fg_color="transparent", height=1)   # empty for lists with no on/off switch
         self.top.pack(fill="x", padx=16)
         self.list = ctk.CTkScrollableFrame(self, fg_color=theme["bg_card"], corner_radius=10, height=220)
         self.list.pack(fill="both", expand=True, padx=16, pady=6)
@@ -83,7 +92,7 @@ class PlayersWindow(ctk.CTkToplevel):
         self.everywhere = ctk.BooleanVar(value=False)
         self.every_cb = ctk.CTkCheckBox(self, text="", variable=self.everywhere, fg_color=theme["accent_blue"])
         self.every_cb.pack(anchor="w", padx=18, pady=(2, 0))
-        self.online = ctk.CTkFrame(self, fg_color="transparent")
+        self.online = ctk.CTkFrame(self, fg_color="transparent", height=1)   # empty until someone is online
         self.online.pack(fill="x", padx=16, pady=(2, 0))
         self.msg = ctk.CTkLabel(self, text="", anchor="w", justify="left", wraplength=630,
                                 text_color=theme["text_muted"])
@@ -91,6 +100,8 @@ class PlayersWindow(ctk.CTkToplevel):
         self.notes = ctk.CTkLabel(self, text="", anchor="w", justify="left", wraplength=630,
                                   text_color=theme["text_muted"], font=("Segoe UI", 11))
         self.notes.pack(fill="x", padx=18, pady=(0, 10))
+        from core.window_fit import keep_on_screen
+        keep_on_screen(self.list, add, self.every_cb, self.online, self.msg, self.notes)
         self.reload()
 
     # ------------------------------------------------------------------ data
@@ -116,6 +127,7 @@ class PlayersWindow(ctk.CTkToplevel):
             self.sub.configure(text=info.get("why") or "")
             self.tabs.configure(values=[])
             self.add_btn.configure(state="disabled")
+            self._online()
             return
         labels = info["labels"]
         self.tabs.configure(values=[labels[k] for k in info["lists"]])
@@ -182,7 +194,8 @@ class PlayersWindow(ctk.CTkToplevel):
     def _online(self):
         for w in self.online.winfo_children():
             w.destroy()
-        if self.info.get("id_kind") != "name":
+        acts = self.info.get("online_actions") or {}
+        if self.info.get("id_kind") != "name" and not (acts.get("kick") or acts.get("ban")):
             return
         try:
             pool = getattr(self.app, "_remote_statuses", []) if str(self.sid).startswith("@") else \
@@ -190,13 +203,52 @@ class PlayersWindow(ctk.CTkToplevel):
             st = next((s for s in pool if s.get("id") == self.sid), {}) or {}
         except Exception:
             st = {}
-        names = [str(p.get("name") if isinstance(p, dict) else p) for p in st.get("players") or []][:12]
-        if not names:
+        players = [p if isinstance(p, dict) else {"name": str(p)} for p in st.get("players") or []
+                   if p and (not isinstance(p, dict) or p.get("name"))][:12]
+        if not players:
             return
-        ctk.CTkLabel(self.online, text="Online now:", text_color=self.t["text_muted"]).pack(side="left")
-        for n in names:
-            ctk.CTkButton(self.online, text=n, width=40, height=24, fg_color=self.t["border"],
-                          command=lambda x=n: self.who.set(x)).pack(side="left", padx=2)
+        if not (acts.get("kick") or acts.get("ban")):
+            row = ctk.CTkFrame(self.online, fg_color="transparent")
+            row.pack(fill="x")
+            ctk.CTkLabel(row, text="Online now:", text_color=self.t["text_muted"]).pack(side="left")
+            for p in players:
+                ctk.CTkButton(row, text=p["name"], width=40, height=24, fg_color=self.t["border"],
+                              command=lambda x=p["name"]: self.who.set(x)).pack(side="left", padx=2)
+            return
+        ctk.CTkLabel(self.online, text="Online now", anchor="w", text_color=self.t["text_muted"]).pack(fill="x")
+        for p in players:
+            row = ctk.CTkFrame(self.online, fg_color="transparent")
+            row.pack(fill="x", pady=1)
+            ctk.CTkLabel(row, text=p["name"], anchor="w").pack(side="left", fill="x", expand=True)
+            if acts.get("by") == "id" and not p.get("id"):
+                ctk.CTkLabel(row, text="waiting for their ID", text_color=self.t["text_muted"]).pack(side="right")
+                continue
+            if acts.get("ban"):
+                ctk.CTkButton(row, text="Ban", width=60, height=24, fg_color=self.t["border"],
+                              command=lambda x=p: self._kick("ban", x)).pack(side="right", padx=2)
+            if acts.get("kick"):
+                ctk.CTkButton(row, text="Kick", width=60, height=24, fg_color=self.t["border"],
+                              command=lambda x=p: self._kick("kick", x)).pack(side="right", padx=2)
+
+    def _kick(self, fn, p):
+        from tkinter import messagebox
+        verb = "Kick" if fn == "kick" else "Ban"
+        if not messagebox.askyesno("Players", "%s %s%s?" % (verb, p["name"], "" if fn == "kick" else
+                                                           " from this server"), parent=self):
+            return
+        reason = self.reason.get().strip()
+        self.msg.configure(text="Working…", text_color=self.t["text_muted"])
+
+        def work():
+            try:
+                text, ok = self.backend.kick(self.sid, fn, p["name"], p.get("id") or "", reason), True
+            except Exception as e:
+                text, ok = str(e), False
+            try:
+                self.after(0, lambda: self._done(text, ok))
+            except Exception:
+                pass
+        threading.Thread(target=work, daemon=True).start()
 
     # ------------------------------------------------------------------ actions
     def _add(self):

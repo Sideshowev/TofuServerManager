@@ -1,24 +1,27 @@
 """Desktop "Settings" tab: one place for everything a server can be configured with.
 
-Three views (switch at the top):
+Two views (switch at the top):
   Essentials   - the quick fields (name, password, max players...) per game
   All settings - every setting in the game's config files as switches, number
-                 boxes and dropdowns, with search, help text and "add a setting"
+                 boxes, dropdowns, lists with a row per entry and entry boxes
                  (core/config_forms.py, the same engine as the web panel)
-  Raw file     - the file as plain text, for anyone who wants it
+"Edit as text" on the All settings bar opens the file as plain text, for anyone
+who wants it; nobody has to.
 
 Replaces the old Config / Batch Files / Console / RCON tabs.
 """
 
 from __future__ import annotations
 
+import copy
+import json
 import threading
 from tkinter import messagebox
 import tkinter.scrolledtext as tkst
 
 import customtkinter as ctk
 
-VIEWS = ("Essentials", "All settings", "Raw file")
+VIEWS = ("Essentials", "All settings")
 
 
 class SettingsPanel(ctk.CTkFrame):
@@ -55,7 +58,7 @@ class SettingsPanel(ctk.CTkFrame):
 
         # All settings
         self.all = ctk.CTkFrame(self.body, fg_color="transparent")
-        bar = ctk.CTkFrame(self.all, fg_color=t["bg_card"], corner_radius=10)
+        bar = self.all_bar = ctk.CTkFrame(self.all, fg_color=t["bg_card"], corner_radius=10)
         bar.pack(fill="x")
         self.file_var = ctk.StringVar(value="")
         self.file_menu = ctk.CTkOptionMenu(bar, variable=self.file_var, values=["-"], width=300,
@@ -70,6 +73,8 @@ class SettingsPanel(ctk.CTkFrame):
         self.save_btn = ctk.CTkButton(bar, text="Save changes", width=120, fg_color=t["accent_blue"],
                                       state="disabled", command=self._save)
         self.save_btn.pack(side="right", padx=(0, 10))
+        ctk.CTkButton(bar, text="Edit as text", width=96, fg_color="transparent", text_color=t["text_muted"],
+                      hover_color=t["border"], command=self._open_as_text).pack(side="right", padx=(0, 6))
         self.discard_btn = ctk.CTkButton(bar, text="Discard", width=80, fg_color="transparent", border_width=1,
                                          border_color=t["border"], command=self._discard)
         self.count = ctk.CTkLabel(bar, text="", text_color=t["accent_gold"])
@@ -91,6 +96,8 @@ class SettingsPanel(ctk.CTkFrame):
         self.raw_menu.pack(side="left", padx=(10, 8), pady=8)
         ctk.CTkButton(rbar, text="Save file", width=100, fg_color=t["accent_blue"],
                       command=self._save_raw).pack(side="right", padx=10)
+        ctk.CTkButton(rbar, text="Back to the form", width=120, fg_color="transparent", border_width=1,
+                      border_color=t["border"], command=self._back_to_form).pack(side="right", padx=(0, 8))
         ctk.CTkButton(rbar, text="Reload", width=80, fg_color="transparent", border_width=1,
                       border_color=t["border"], command=self._load_raw).pack(side="right")
         self.raw_note = ctk.CTkLabel(self.raw, text="", anchor="w", text_color=t["text_muted"])
@@ -122,11 +129,27 @@ class SettingsPanel(ctk.CTkFrame):
         elif self.view == "Raw file" and self.files and not getattr(self, "_raw_id", None):
             self._load_raw()
 
+    def open_file(self, file_id):
+        """Show one settings file as a form (used by the ARK window's plugin Settings)."""
+        if self.changes and not self._confirm_discard():
+            return
+        self.changes = {}
+        self._want_file = file_id
+        self._loaded_for = None
+        if self.view != "All settings":
+            self._switch("All settings")
+        else:
+            self.on_shown()
+
     def _switch(self, view):
         if view == self.view:
             return
+        if self.view == "Raw file" and self.raw_text.edit_modified() and \
+                not messagebox.askyesno("Unsaved text", "Leave without saving your text changes?", parent=self):
+            self.seg.set("")
+            return
         try:
-            self.seg.set(view)
+            self.seg.set(view if view in VIEWS else "")
         except Exception:
             pass
         self.view = view
@@ -140,7 +163,7 @@ class SettingsPanel(ctk.CTkFrame):
         target.pack(fill="both", expand=True)
         self.hint.configure(text={"Essentials": "The settings most people change.",
                                   "All settings": "Every setting in the game's files - nothing to type by hand.",
-                                  "Raw file": "The file as text. A .bak copy is kept on every save."}[self.view])
+                                  "Raw file": "The file as text, for experts. A .bak copy is kept on every save."}[self.view])
 
     def _confirm_discard(self) -> bool:
         return messagebox.askyesno("Unsaved changes", "Discard your unsaved setting changes?", parent=self)
@@ -177,14 +200,33 @@ class SettingsPanel(ctk.CTkFrame):
         self.raw_menu.configure(values=raw_labels)
         if err:
             self.all_note.configure(text="Couldn't list the settings files: " + err)
+        # with nothing to show, the file menu, search and Save have nothing to act on: hide that bar
+        mapped = bool(self.all_bar.winfo_manager())
+        if not files and mapped:
+            self.all_bar.pack_forget()
+        elif files and not mapped:
+            self.all_bar.pack(fill="x", before=self.all_note)
+        # an empty form area is just a big blank box: show it only when there's a form to fill it
+        smapped = bool(self.scroll._parent_frame.winfo_manager())   # a scrollable frame sits in an outer frame
+        if not form_files and smapped:
+            self.scroll.pack_forget()
+        elif form_files and not smapped:
+            self.scroll.pack(fill="both", expand=True)
         if not form_files:
             self.file_var.set(labels[0])
             self._clear_scroll()
-            self.all_note.configure(text="Tofu didn't find any settings files for this server. Some games (like "
-                                         "Valheim) keep their settings in the launch options - see Essentials. Others "
-                                         "write them on their first start - start it once, stop it, then come back.")
+            if files:
+                self.all_note.configure(text="Tofu can't show this server's settings files as a form yet - "
+                                             "use Edit as text to change them.")
+            elif not err:
+                self.all_note.configure(text="Tofu didn't find any settings files for this server. Some games "
+                                             "(like Valheim) keep their settings in the launch options - see "
+                                             "Essentials. Others write them on their first start - start it "
+                                             "once, stop it, then come back.")
         else:
-            self.file_var.set(labels[0])
+            want = next((f for f in form_files if f["id"] == getattr(self, "_want_file", None)), None)
+            self._want_file = None
+            self.file_var.set(self._file_title(want) if want else labels[0])
             self._pick_file(force=True)
         self.raw_var.set(raw_labels[0])
         if self.view == "Raw file" and files:
@@ -228,9 +270,11 @@ class SettingsPanel(ctk.CTkFrame):
             self.all_note.configure(text="Couldn't open it: " + err)
             return
         self.form = d
-        self.open_groups = {g["name"] for g in d["groups"][:1]}
+        # open the first group - for a file the game hasn't written yet that's the known settings
+        self.open_groups = {g["name"] for g in self._groups()[:1]}
         self.group_limit = {}
-        note = (d.get("note") + "  " if d.get("note") else "") + "File: " + d["path"]
+        note = (d.get("note") + "  " if d.get("note") else "") + (
+            "" if d.get("format") == "launch" else "File: " + d["path"])
         if d.get("running"):
             note += "  ·  the server is running, so changes apply after a restart"
         self.all_note.configure(text=note)
@@ -255,6 +299,24 @@ class SettingsPanel(ctk.CTkFrame):
             groups.append({"name": "More settings this game understands", "fields": d["suggestions"],
                            "missing": True})
         return groups
+
+    def _open_as_text(self):
+        """The same file as plain text (advanced)."""
+        if self.changes and not self._confirm_discard():
+            return
+        self.changes = {}
+        self._update_count()
+        cur = next((x for x in self.files if self.form and x["id"] == self.form["file"]), None)
+        if cur:
+            self.raw_var.set(self._file_title(cur))
+        self._raw_id = None
+        self._switch("Raw file")
+
+    def _back_to_form(self):
+        f = self._file_by_label(self.raw_var.get(), raw=True)
+        self._want_file = f["id"] if f and f.get("format") else None
+        self._loaded_for = None        # the text may have changed it: read the form again
+        self._switch("All settings")
 
     PAGE = 30          # fields shown per group before "Show more"
     BATCH = 8          # fields built per step, so the window keeps responding
@@ -294,8 +356,16 @@ class SettingsPanel(ctk.CTkFrame):
             grid.grid_columnconfigure(0, weight=1, uniform="af")
             grid.grid_columnconfigure(1, weight=1, uniform="af")
             limit = self.group_limit.get(g["name"], self.PAGE)
-            for i, f in enumerate(fields[:limit]):
-                todo.append((grid, i, f))
+            row, col = 0, 0
+            for f in fields[:limit]:
+                wide = f["type"] in ("rows", "records")
+                if wide and col:
+                    row, col = row + 1, 0
+                todo.append((grid, row, col, 2 if wide else 1, f))
+                if wide or col:
+                    row, col = row + 1, 0
+                else:
+                    col = 1
             if len(fields) > limit:
                 ctk.CTkButton(self.scroll, text="Show %d more" % min(self.PAGE * 2, len(fields) - limit),
                               height=28, fg_color="transparent", border_width=1, border_color=t["border"],
@@ -311,10 +381,10 @@ class SettingsPanel(ctk.CTkFrame):
         if gen != self._gen:
             return                    # a newer render took over
         end = min(len(todo), start + self.BATCH)
-        for grid, i, f in todo[start:end]:
+        for grid, row, col, span, f in todo[start:end]:
             try:
                 cell = self._field(grid, f)
-                cell.grid(row=i // 2, column=i % 2, sticky="new", padx=8, pady=6)
+                cell.grid(row=row, column=col, columnspan=span, sticky="new", padx=8, pady=6)
             except Exception:
                 return                # the tab was closed or re-rendered
         if end < len(todo):
@@ -358,6 +428,8 @@ class SettingsPanel(ctk.CTkFrame):
             sw.configure(command=lambda: (sw.configure(text="On" if var.get() else "Off"),
                                           self._set(f, var.get(), cell=cell)))
             sw.pack(anchor="w", padx=10, pady=(2, 4))
+        elif typ in ("rows", "records"):
+            self._list_editor(cell, f, cur, state)
         elif typ == "select":
             opts = [(o[0], o[1]) if isinstance(o, (list, tuple)) else (o, o) for o in f.get("options") or []]
             labels = [str(o[1]) for o in opts]
@@ -382,7 +454,7 @@ class SettingsPanel(ctk.CTkFrame):
                              show="•" if typ == "password" else None)
             e.pack(fill="x", padx=10, pady=(2, 4))
             var.trace_add("write", lambda *_: self._set(f, var.get(), cell=cell))
-        help_ = f.get("help") or ("Edit this one in the Raw file view." if f.get("readonly") else "")
+        help_ = f.get("help") or ("Tofu can't show this one as a form yet - use Edit as text." if f.get("readonly") else "")
         rng = []
         if f.get("min") is not None:
             rng.append("min %s" % f["min"])
@@ -397,9 +469,121 @@ class SettingsPanel(ctk.CTkFrame):
             ctk.CTkFrame(cell, height=4, fg_color="transparent").pack()
         return cell
 
+    LIST_PAGE = 100    # rows shown in a list before "Show all"
+
+    def _list_editor(self, cell, f, cur, state):
+        """A row per entry (rows) or a box per entry (records), with Add and Remove."""
+        t = self.t
+        items = copy.deepcopy(list(cur or []))
+        box = ctk.CTkFrame(cell, fg_color="transparent")
+        box.pack(fill="x", padx=10, pady=(2, 4))
+        shown = {"n": self.LIST_PAGE}
+
+        def changed():
+            self._set(f, copy.deepcopy(items), cell=cell)
+
+        def redraw():
+            for w in box.winfo_children():
+                w.destroy()
+            for idx, item in enumerate(items[:shown["n"]]):
+                if f["type"] == "rows":
+                    self._row_entry(box, items, idx, state, changed, redraw)
+                else:
+                    self._record_box(box, f, items, idx, state, changed, redraw)
+            foot = ctk.CTkFrame(box, fg_color="transparent")
+            foot.pack(fill="x", pady=(4, 0))
+            if state == "normal":
+                ctk.CTkButton(foot, text="+ Add" if f["type"] == "rows" else "+ Add another", width=96, height=26,
+                              fg_color="transparent", border_width=1, border_color=t["border"],
+                              text_color=t["text_light"], command=add).pack(side="left")
+            if len(items) > shown["n"]:
+                ctk.CTkButton(foot, text="Show all %d" % len(items), width=96, height=26, fg_color="transparent",
+                              text_color=t["accent_gold"], hover_color=t["border"],
+                              command=lambda: (shown.update(n=len(items)), redraw())).pack(side="left", padx=8)
+            if not items:
+                ctk.CTkLabel(foot, text="Empty.", text_color=t["text_muted"]).pack(side="left", padx=8)
+
+        def add():
+            if f["type"] == "rows":
+                items.append("")
+            else:
+                cols = f.get("columns") or []
+                items.append(copy.deepcopy(items[-1]) if items else
+                             {c["key"]: (False if c["type"] == "bool" else [] if c["type"] == "list" else "")
+                              for c in cols})
+            shown["n"] = max(shown["n"], len(items))
+            changed()
+            redraw()
+
+        redraw()
+
+    def _row_entry(self, box, items, idx, state, changed, redraw):
+        t = self.t
+        row = ctk.CTkFrame(box, fg_color="transparent")
+        row.pack(fill="x", pady=1)
+        var = ctk.StringVar(value=str(items[idx]))
+        ctk.CTkEntry(row, textvariable=var, state=state).pack(side="left", fill="x", expand=True)
+
+        def typed(*_):
+            items[idx] = var.get()
+            changed()
+        var.trace_add("write", typed)
+        if state == "normal":
+            ctk.CTkButton(row, text="✕", width=28, height=26, fg_color="transparent", text_color=t["text_muted"],
+                          hover_color=t["border"],
+                          command=lambda: (items.pop(idx), changed(), redraw())).pack(side="left", padx=(4, 0))
+
+    def _record_box(self, box, f, items, idx, state, changed, redraw):
+        t = self.t
+        item = items[idx]
+        frame = ctk.CTkFrame(box, fg_color=t["bg_dark"], corner_radius=6, border_width=1, border_color=t["border"])
+        frame.pack(fill="x", pady=3)
+        top = ctk.CTkFrame(frame, fg_color="transparent")
+        top.pack(fill="x", padx=8, pady=(4, 0))
+        ctk.CTkLabel(top, text="Entry %d" % (idx + 1), text_color=t["text_muted"],
+                     font=("Segoe UI", 10)).pack(side="left")
+        if state == "normal":
+            ctk.CTkButton(top, text="Remove", width=60, height=22, fg_color="transparent", text_color=t["text_muted"],
+                          hover_color=t["border"],
+                          command=lambda: (items.pop(idx), changed(), redraw())).pack(side="right")
+        grid = ctk.CTkFrame(frame, fg_color="transparent")
+        grid.pack(fill="x", padx=8, pady=(0, 6))
+        for c_i, col in enumerate(f.get("columns") or []):
+            k = col["key"]
+            cellf = ctk.CTkFrame(grid, fg_color="transparent")
+            cellf.grid(row=c_i // 3, column=c_i % 3, sticky="ew", padx=4, pady=2)
+            grid.grid_columnconfigure(c_i % 3, weight=1)
+            ctk.CTkLabel(cellf, text=col["label"], anchor="w", text_color=t["text_muted"],
+                         font=("Segoe UI", 10)).pack(fill="x")
+            if col["type"] == "bool":
+                bv = ctk.BooleanVar(value=bool(item.get(k)))
+
+                def toggled(bv=bv, k=k):
+                    item[k] = bv.get()
+                    changed()
+                ctk.CTkCheckBox(cellf, text="", variable=bv, state=state, command=toggled).pack(anchor="w")
+            else:
+                v = item.get(k)
+                sv = ctk.StringVar(value=", ".join(str(x) for x in v) if isinstance(v, list) else
+                                   ("" if v is None else str(v)))
+
+                def typed(*_a, sv=sv, k=k, typ=col["type"]):
+                    item[k] = [p.strip() for p in sv.get().split(",") if p.strip()] if typ == "list" else sv.get()
+                    changed()
+                ctk.CTkEntry(cellf, textvariable=sv, state=state,
+                             placeholder_text="comma-separated" if col["type"] == "list" else "").pack(fill="x")
+                sv.trace_add("write", typed)
+
     def _same(self, f, v) -> bool:
         cur = f.get("value")
         typ = f["type"]
+        if typ in ("rows", "records"):
+            def norm(x):
+                if typ == "rows":
+                    return [str(r).strip() for r in (x or []) if str(r).strip()]
+                return [{k: (str(val) if not isinstance(val, (bool, list)) else val) for k, val in (r or {}).items()
+                         if val not in (None, "")} for r in (x or [])]
+            return json.dumps(norm(cur), sort_keys=True) == json.dumps(norm(v), sort_keys=True)
         if typ == "password":
             return v in ("", None)
         if typ == "bool":
@@ -497,7 +681,8 @@ class SettingsPanel(ctk.CTkFrame):
                 self.raw_text.insert("1.0", d["text"])
                 self.raw_text.edit_reset()
                 self.raw_text.edit_modified(False)
-                self.raw_note.configure(text="File: " + d["path"] + ("" if d["exists"] else "  (doesn't exist yet - saving creates it)"))
+                self.raw_note.configure(text="The launch options, all on one line." if d.get("format") == "launch"
+                                        else "File: " + d["path"] + ("" if d["exists"] else "  (doesn't exist yet - saving creates it)"))
                 self._raw_id = f["id"]
             self.app.after(0, done)
         threading.Thread(target=work, daemon=True).start()
@@ -522,5 +707,6 @@ class SettingsPanel(ctk.CTkFrame):
             messagebox.showerror("Not saved", str(e), parent=self)
             return
         self.raw_text.edit_modified(False)
-        self.app._show_status("Saved" + (" - restart the server to use it" if r.get("restart_needed") else ""))
+        self.app._show_status(r.get("note") or
+                              ("Saved" + (" - restart the server to use it" if r.get("restart_needed") else "")))
         self._loaded_for = None   # forms re-read the file next time

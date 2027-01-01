@@ -6,10 +6,11 @@ import glob
 import json
 import os
 import re
+import shutil
 import urllib.parse
 from typing import Dict, List, Optional
 
-from core.mods_common import (ModError, extract_zip, friendly_http, http_bytes, http_json, move_to,
+from core.mods_common import (ModError, extract_zip, friendly_http, get_arg, http_bytes, http_json, move_to,
                               safe_name, sha1_file, size_of)
 
 
@@ -18,7 +19,9 @@ def _folder_list(path: str, enabled: bool, skip=()) -> List[dict]:
     if not os.path.isdir(path):
         return out
     for fn in sorted(os.listdir(path), key=str.lower):
-        if fn.startswith(".") or fn in skip:
+        low = fn.lower()
+        # Tofu's own lists and the backups it keeps of them are not mods
+        if fn.startswith(".") or fn in skip or low in skip or low.split(".bak")[0] in skip or low.endswith(".bak"):
             continue
         p = os.path.join(path, fn)
         out.append({"key": fn, "id": fn, "name": fn, "enabled": enabled, "size": size_of(p), "version": ""})
@@ -106,13 +109,22 @@ class ThunderstoreBackend:
         latest = pkg["latest"]
         plugins = self._dirs(srv)[0]
         dest = os.path.join(plugins, full)
-        if os.path.isdir(dest):
-            move_to(dest, self.mm.trash(srv["id"]))
-        extract_zip(http_bytes(latest["download_url"]), dest)
-        if not os.path.isfile(os.path.join(dest, "manifest.json")):
-            with open(os.path.join(dest, "manifest.json"), "w", encoding="utf-8") as f:
-                json.dump({"name": name, "version_number": latest.get("version_number", ""),
-                           "dependencies": latest.get("dependencies", [])}, f)
+        # Download and unpack next to the mod first; the old copy only moves to the
+        # trash once the new one is complete, so a failed update keeps the mod working.
+        data = http_bytes(latest["download_url"])
+        staging = dest + ".tofu-new"
+        shutil.rmtree(staging, ignore_errors=True)
+        try:
+            extract_zip(data, staging)
+            if not os.path.isfile(os.path.join(staging, "manifest.json")):
+                with open(os.path.join(staging, "manifest.json"), "w", encoding="utf-8") as f:
+                    json.dump({"name": name, "version_number": latest.get("version_number", ""),
+                               "dependencies": latest.get("dependencies", [])}, f)
+            if os.path.isdir(dest):
+                move_to(dest, self.mm.trash(srv["id"]))
+            os.replace(staging, dest)
+        finally:
+            shutil.rmtree(staging, ignore_errors=True)
         deps_done = []
         have = self.installed(srv)
         for dep in latest.get("dependencies") or []:
@@ -321,15 +333,16 @@ class ModrinthBackend:
             raise ModError("That release has no file to download.")
         folder = self._folder(srv, loader)
         os.makedirs(folder, exist_ok=True)
-        # replace an older copy of the same project
-        have = self.installed_versions(folder)
-        for h, info in have.items():
-            if info.get("project_id") == v.get("project_id"):
-                move_to(info["_path"], self.mm.trash(srv["id"]))
-        data = http_bytes(f["url"])
+        data = http_bytes(f["url"])          # download first: a failed download keeps the old copy
         dest = os.path.join(folder, os.path.basename(f["filename"]))
         with open(dest + ".partial", "wb") as out:
             out.write(data)
+        # replace an older copy of the same project
+        have = self.installed_versions(folder)
+        for h, info in have.items():
+            if info.get("project_id") == v.get("project_id") and \
+                    os.path.normcase(os.path.abspath(info["_path"])) != os.path.normcase(os.path.abspath(dest)):
+                move_to(info["_path"], self.mm.trash(srv["id"]))
         os.replace(dest + ".partial", dest)
         deps = []
         have_projects = {i.get("project_id") for i in self.installed_versions(folder).values()}
@@ -417,9 +430,11 @@ class ModrinthBackend:
                 data = http_bytes(f["url"])
                 old = os.path.join(folder, m["file"])
                 dest = os.path.join(folder, os.path.basename(f["filename"]) + ("" if m["enabled"] else ".disabled"))
-                move_to(old, self.mm.trash(srv["id"]))
-                with open(dest, "wb") as out:
+                with open(dest + ".partial", "wb") as out:      # written in full before the old one goes
                     out.write(data)
+                if os.path.normcase(old) != os.path.normcase(dest):
+                    move_to(old, self.mm.trash(srv["id"]))
+                os.replace(dest + ".partial", dest)
                 done.append({"mod": m["name"], "from": m["version"], "to": m.get("latest")})
             except Exception as e:
                 failed.append({"mod": m["name"], "error": str(e)[:200]})
@@ -561,8 +576,8 @@ class UModBackend:
         for d in (on_dir, off_dir):
             if os.path.isfile(os.path.join(d, fn)):
                 move_to(os.path.join(d, fn), self.mm.trash(srv["id"]))
-        with open(os.path.join(on_dir, fn), "wb") as f:
-            f.write(data)
+        from core import safe_write
+        safe_write.write_bytes(os.path.join(on_dir, fn), data)
         r = {"installed": "%s %s" % (hit.get("title") or name, hit.get("latest_release_version") or "")}
         if not self.framework_installed(srv):
             r["note"] = "Oxide (or Carbon) isn't installed on this server yet, so the plugin won't load until it is."
@@ -632,43 +647,176 @@ class FolderBackend:
     def __init__(self, mm, profile):
         self.mm, self.mgr, self.p = mm, mm.mgr, profile
 
+    # files the game or Tofu keeps in the mods folder that aren't mods
+    NOT_MODS = {"modlist.txt", "mod-list.json", "mod-settings.dat", "enabled.json", "install.txt"}
+
     def caps(self):
         return {"toggle": True, "reorder": False, "update": False, "search": False, "add": True, "fields": [],
-                "add_file": True, "add_hint": "Download link to a mod (.zip or a single file)"}
+                "add_file": True,
+                "add_hint": self.p.get("add_hint") or "Download link to a mod (.zip or a single file)"}
+
+    def _rel(self, srv, rel):
+        """A folder of the profile, with {game} (the Half-Life / Source game folder such as
+        cstrike or tf) and {exedir} (the folder the server program is in) filled in."""
+        d = srv.get("directory") or ""
+        rel = (rel or "mods").replace("\\", "/")
+        if "{game}" in rel:
+            from core import game_defaults
+            game = get_arg(srv.get("launchArgs") or "", "game") or game_defaults.game_folder_for(srv) or ""
+            if not game:
+                raise ModError("Tofu can't tell which game folder this server uses (cstrike, tf ...). "
+                               "Add -game <folder> to its launch options.")
+            rel = rel.replace("{game}", game)
+        if "{exedir}" in rel:
+            exe = str(srv.get("executable") or "")
+            exedir = os.path.dirname(os.path.relpath(exe, d) if os.path.isabs(exe) else exe).replace("\\", "/")
+            rel = rel.replace("{exedir}", exedir)
+        return rel.strip("/") or "."
+
+    def _inside(self, srv, rel):
+        d = srv.get("directory") or ""
+        path = os.path.realpath(os.path.join(d, self._rel(srv, rel)))
+        if os.path.commonpath([path, os.path.realpath(d)]) != os.path.realpath(d):
+            raise ModError("The mods folder must be inside the server folder.")
+        return path
 
     def _dirs(self, srv):
         d = srv.get("directory") or ""
-        rel = (self.p.get("folder") or "mods").replace("\\", "/").strip("/")
-        on = os.path.realpath(os.path.join(d, rel))
-        if os.path.commonpath([on, os.path.realpath(d)]) != os.path.realpath(d):
-            raise ModError("The mods folder must be inside the server folder.")
+        rel = self._rel(srv, self.p.get("folder"))
+        on = self._inside(srv, rel)
         off = os.path.join(d, "TofuSM-disabled-mods", safe_name(rel, "mods"))
         return on, off
 
     def list(self, srv, check):
         on, off = self._dirs(srv)
-        mods = _folder_list(on, True, skip={"modlist.txt"}) + _folder_list(off, False)
-        return mods, {"folder": on}
+        skip = self.NOT_MODS | set(self.p.get("not_mods") or ())
+        mods = _folder_list(on, True, skip=skip) + _folder_list(off, False, skip=skip)
+        extra = {"folder": on}
+        for route in sorted(set((self.p.get("routes") or {}).values())):
+            r_on = self._inside(srv, route)
+            r_off = os.path.join(srv.get("directory") or "", "TofuSM-disabled-mods", safe_name(self._rel(srv, route)))
+            exts = tuple(e for e, r in self.p["routes"].items() if r == route)
+            mods += [m for m in _folder_list(r_on, True) + _folder_list(r_off, False)
+                     if m["key"].lower().endswith(exts)]
+        if self.p.get("note"):
+            extra["hint"] = self.p["note"]
+        return mods, extra
+
+    JUNK = ("__macosx", ".ds_store", "thumbs.db", "desktop.ini")
+    LOOSE = (".pak", ".dll", ".jar", ".lua", ".utoc", ".ucas", ".sig", ".tmod", ".amxx", ".smx", ".vpk")
 
     def _place(self, srv, name, data):
         on, _off = self._dirs(srv)
-        os.makedirs(on, exist_ok=True)
         name = os.path.basename(name) or "mod"
-        if name.lower().endswith(".zip"):
+        head = data[:600].lstrip().lower()
+        if head.startswith((b"<!doctype html", b"<html")) or b"<html" in head[:200]:
+            raise ModError("That link opens a web page, not the mod's file. Use the page's download "
+                           "button and copy that link, or download it and use Add file.")
+        is_zip = data[:4] == b"PK\x03\x04"
+        if data[:6] == b"7z\xbc\xaf\x27\x1c" or data[:4] == b"Rar!" or name.lower().endswith((".7z", ".rar")):
+            raise ModError("%s is a .7z or .rar archive, which Tofu can't unpack. Unpack it on your PC and "
+                           "copy the mod's folder into %s, or use a .zip of it." % (name, on))
+        stem = os.path.splitext(name)[0] if name.lower().endswith(".zip") else name
+        route = self._route(srv, name)
+        if route and not is_zip:
+            on = route
+        os.makedirs(on, exist_ok=True)
+        if is_zip and self.p.get("keep_zip"):
+            is_zip = False                      # the game reads the zip itself (Factorio, Hytale packs)
+        if is_zip:
             import io
             import zipfile
-            roots = {n.split("/", 1)[0] for n in zipfile.ZipFile(io.BytesIO(data)).namelist() if n}
-            if len(roots) == 1 and not list(roots)[0].lower().endswith((".pak", ".dll", ".jar")):
-                tops = extract_zip(data, on)          # zip holds one mod folder
+            names = [n for n in zipfile.ZipFile(io.BytesIO(data)).namelist() if n]
+            real = [n for n in names if n.split("/", 1)[0].lower() not in self.JUNK
+                    and os.path.basename(n.rstrip("/")).lower() not in self.JUNK]
+            files = [n for n in real if not n.endswith("/")]
+            if not files:
+                raise ModError("That zip is empty.")
+            roots = {n.split("/", 1)[0] for n in files}
+            merge = {r.lower() for r in self.p.get("merge_roots") or ()}
+            if merge and all("/" in n for n in files) and {r.lower() for r in roots} <= merge:
+                return self._merge(srv, name, data, roots)
+            if len(roots) == 1 and all("/" in n for n in files):
+                root = roots.pop()                   # one mod folder: it goes in as it is
+                target, sub = os.path.join(on, root), root
+            elif all("/" not in n for n in files) and all(n.lower().endswith(self.LOOSE) for n in files):
+                target, sub = None, None             # loose files that belong straight in the folder
             else:
-                extract_zip(data, os.path.join(on, name[:-4]))
-                tops = [name[:-4]]
+                target, sub = os.path.join(on, safe_name(stem, "mod")), None   # the mod's own folder
+            staging = os.path.join(on, ".tofu-new-" + safe_name(stem, "mod"))
+            shutil.rmtree(staging, ignore_errors=True)
+            try:
+                extract_zip(data, staging, subdir=sub)
+                for fn in os.listdir(staging):
+                    if fn.lower() in self.JUNK:
+                        p = os.path.join(staging, fn)
+                        shutil.rmtree(p, ignore_errors=True) if os.path.isdir(p) else os.remove(p)
+                if target is None:
+                    tops = []
+                    for fn in sorted(os.listdir(staging)):
+                        dest = os.path.join(on, fn)
+                        if os.path.exists(dest):
+                            move_to(dest, self.mm.trash(srv["id"]))
+                        os.replace(os.path.join(staging, fn), dest)
+                        tops.append(fn)
+                else:
+                    if os.path.exists(target):       # an older copy: kept in the trash, not mixed in
+                        move_to(target, self.mm.trash(srv["id"]))
+                    os.replace(staging, target)
+                    tops = [os.path.basename(target)]
+            finally:
+                shutil.rmtree(staging, ignore_errors=True)
         else:
-            with open(os.path.join(on, name), "wb") as f:
+            dest = os.path.join(on, name)
+            if os.path.exists(dest):
+                move_to(dest, self.mm.trash(srv["id"]))
+            with open(dest, "wb") as f:
                 f.write(data)
             tops = [name]
         self.mm._changed(srv["id"])
-        return {"installed": ", ".join(tops)}
+        r = {"installed": ", ".join(tops)}
+        note = self._after_change(srv)
+        if note:
+            r["note"] = note
+        return r
+
+    def _route(self, srv, name):
+        """Some files go to another folder than the mods folder (a map .bsp to maps/ ...)."""
+        for ext, rel in (self.p.get("routes") or {}).items():
+            if name.lower().endswith(ext):
+                return self._inside(srv, rel)
+        return None
+
+    def _merge(self, srv, name, data, roots):
+        """Zips laid out like the game folder itself (addons/, cfg/, maps/ ...), such as
+        SourceMod, Metamod or AMX Mod X: unpacked into the game folder, as their guides say."""
+        dest = self._inside(srv, self.p.get("merge_into") or ".")
+        os.makedirs(dest, exist_ok=True)
+        extract_zip(data, dest)
+        self.mm._changed(srv["id"])
+        r = {"installed": "%s (unpacked into %s)" % (name, ", ".join(sorted(roots)))}
+        note = self._after_change(srv)
+        r["note"] = " ".join(x for x in ("Files with the same names were replaced. Remove it the way its "
+                                         "own guide says (Tofu can't tell its files from the game's).",
+                                         note) if x)
+        return r
+
+    def _after_change(self, srv):
+        """Games that also need each mod named in a settings file (see core.mods_enable)."""
+        writer = self.p.get("enable")
+        if not writer:
+            return None
+        from core import mods_enable
+        on, off = self._dirs(srv)
+        return mods_enable.write(writer, srv, on, dict(self.p, _off=off, _save_args=lambda a: self._save_args(srv, a)))
+
+    def _save_args(self, srv, args):
+        servers = self.mgr.load_servers()
+        for s in servers:
+            if s.get("id") == srv["id"]:
+                s["launchArgs"] = args
+        self.mgr.save_servers(servers)
+        srv["launchArgs"] = args
 
     def install(self, srv, ref):
         url = str(ref or "").strip()
@@ -678,27 +826,53 @@ class FolderBackend:
             data = http_bytes(url)
         except Exception as e:
             raise friendly_http(e, "That download")
-        name = urllib.parse.unquote(os.path.basename(urllib.parse.urlparse(url).path)) or "mod.zip"
+        name = urllib.parse.unquote(os.path.basename(urllib.parse.urlparse(url).path)) or "mod"
+        if data[:4] == b"PK\x03\x04" and not name.lower().endswith(".zip"):
+            name = (os.path.splitext(name)[0] if "." in name else name) + ".zip"
         return self._place(srv, name, data)
 
     def install_file(self, srv, path):
+        if os.path.isdir(path):                  # a mod folder picked on this PC
+            on, _off = self._dirs(srv)
+            dest = os.path.join(on, os.path.basename(os.path.normpath(path)))
+            if os.path.realpath(dest) == os.path.realpath(path):
+                raise ModError("That folder is already in the mods folder.")
+            os.makedirs(on, exist_ok=True)
+            if os.path.exists(dest):
+                move_to(dest, self.mm.trash(srv["id"]))
+            shutil.copytree(path, dest)
+            self.mm._changed(srv["id"])
+            r = {"installed": os.path.basename(dest)}
+            note = self._after_change(srv)
+            if note:
+                r["note"] = note
+            return r
         with open(path, "rb") as f:
             return self._place(srv, os.path.basename(path), f.read())
 
+    def _pair(self, srv, key):
+        """(turned on folder, turned off folder) that this mod belongs in."""
+        route = self._route(srv, key)
+        if route:
+            d = srv.get("directory") or ""
+            rel = os.path.relpath(route, os.path.realpath(d)).replace("\\", "/")
+            return route, os.path.join(d, "TofuSM-disabled-mods", safe_name(rel))
+        return self._dirs(srv)
+
     def set_enabled(self, srv, key, on):
-        on_dir, off_dir = self._dirs(srv)
+        on_dir, off_dir = self._pair(srv, key)
         src = os.path.join(off_dir if on else on_dir, os.path.basename(key))
         if not os.path.exists(src):
             return {"changed": False}
         move_to(src, on_dir if on else off_dir)
         self.mm._changed(srv["id"])
-        return {"changed": True}
+        return {"changed": True, "note": self._after_change(srv)}
 
     def remove(self, srv, key):
-        for d in self._dirs(srv):
+        for d in self._pair(srv, key):
             p = os.path.join(d, os.path.basename(key))
             if os.path.exists(p):
                 kept = move_to(p, self.mm.trash(srv["id"]))
                 self.mm._changed(srv["id"])
-                return {"removed": key, "kept_in": kept}
+                return {"removed": key, "kept_in": kept, "note": self._after_change(srv)}
         raise ModError("Mod not found")

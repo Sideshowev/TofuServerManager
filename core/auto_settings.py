@@ -13,6 +13,7 @@ own formatting and a .bak copy.
 from __future__ import annotations
 
 import json
+import os
 import re
 from typing import Dict, List
 
@@ -95,6 +96,7 @@ def get(mgr, server_id: str) -> dict:
 def save(mgr, server_id: str, values: dict, user: str = "system") -> dict:
     from core import config_forms as cf
     by_file: Dict[str, dict] = {}
+    clears: Dict[str, set] = {}
     for key, value in values.items():
         if not str(key).startswith("auto[") or str(key).endswith("__clear"):
             continue
@@ -102,12 +104,28 @@ def save(mgr, server_id: str, values: dict, user: str = "system") -> dict:
             file_id, field_id = json.loads(key[4:])
         except (ValueError, TypeError):
             continue
-        if value in (None, "") and not values.get(key + "__clear"):
+        wipe = value in (None, "") and bool(values.get(key + "__clear"))
+        if value in (None, "") and not wipe:
             continue          # blank = keep (passwords)
         by_file.setdefault(file_id, {})[field_id] = value
-    saved, restart = [], False
+        if wipe:
+            clears.setdefault(file_id, set()).add(field_id)
+    saved, restart, files, failed, pending = [], False, set(), [], []
     for file_id, changes in by_file.items():
-        r = cf.save(mgr, server_id, file_id, changes, user=user)
+        try:
+            r = cf.save(mgr, server_id, file_id, changes, user=user, clear=clears.get(file_id, ()))
+        except Exception as e:          # one file's trouble doesn't stop the others
+            failed.append({"key": file_id, "label": os.path.basename(str(file_id)), "error": str(e)[:200]})
+            continue
         saved += r.get("saved") or []
+        if r.get("pending"):
+            pending += r.get("saved") or []
+        elif r.get("saved"):
+            files.add(os.path.basename(str(file_id)))
         restart = restart or bool(r.get("restart_needed"))
-    return {"saved": saved, "restart_needed": restart}
+    if failed and not saved:
+        raise ValueError("; ".join("%s: %s" % (f["label"], f["error"]) for f in failed))
+    from core.quick_settings import save_message
+    out = {"saved": saved, "where": sorted(files), "restart_needed": restart, "failed": failed, "pending": pending}
+    out["message"] = save_message(out)
+    return out

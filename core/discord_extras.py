@@ -16,7 +16,8 @@ from typing import Dict, List, Optional
 UPLOAD_LIMIT = int(9.5 * 1024 * 1024)       # Discord's default upload limit is 10 MB
 PACK_SOURCES = ("vs_moddb", "modrinth", "folder", "thunderstore")
 SETUP_KEYS = {"channel_id": int, "log_channel_id": int, "alert_channel_id": int, "event_channel_id": int,
-              "admin_role_ids": list, "start_role_ids": list, "show_join_address": bool}
+              "admin_role_ids": list, "start_role_ids": list, "show_join_address": bool,
+              "ark_section": str}        # how the ARK cluster shows on the panel (discord_logic.ARK_MODES)
 
 
 # --------------------------------------------------------------------------- #
@@ -39,10 +40,8 @@ class Subscriptions:
 
     def _save(self, d):
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
-        tmp = self.path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(d, f)
-        os.replace(tmp, self.path)
+        from core import safe_write
+        safe_write.write_text(self.path, json.dumps(d))
 
     def set(self, sid: str, user_id: int, kind: str, on: bool = True) -> bool:
         if kind not in ("up", "join"):
@@ -159,7 +158,7 @@ def make_modpack(mgr, sid: str, dest_dir: str, info: Optional[dict] = None) -> d
     os.makedirs(dest_dir, exist_ok=True)
     safe = re.sub(r"[^A-Za-z0-9_-]+", "_", str(sid))[:40]
     out = os.path.join(dest_dir, "modpack_%s.zip" % safe)
-    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, strict_timestamps=False) as z:
         for p in files:
             if os.path.isdir(p):
                 for root, _d, fs in os.walk(p):
@@ -237,6 +236,8 @@ def save_setup(mgr, **values) -> dict:
             cur[k] = int(v)
         elif typ is list:
             cur[k] = [int(x) for x in (v if isinstance(v, (list, tuple)) else [v]) if x]
+        elif typ is str:
+            cur[k] = str(v).strip()[:40]
         else:
             cur[k] = bool(v)
     mgr.set_setting("discord_setup", cur)
@@ -269,10 +270,16 @@ def setup_summary(cfg: dict) -> str:
     return ("**Tofu bot setup**\n"
             "Control panel: %s\nActivity feed: %s\nAlerts: %s\nGame-night events: %s\n"
             "Admin roles: %s (the server owner and anyone with Manage Server are admins too)\n"
-            "Who may start servers: %s\nShow join address: %s"
+            "Who may start servers: %s\nShow join address: %s\nARK cluster on the panel: %s"
             % (ch("channel_id"), ch("log_channel_id"), ch("alert_channel_id"), ch("event_channel_id"),
                roles("admin_role_ids"), roles("start_role_ids") if cfg.get("start_role_ids") else "everyone",
-               "yes" if cfg.get("show_join_address") else "no"))
+               "yes" if cfg.get("show_join_address") else "no",
+               _ark_words(cfg.get("ark_section"))))
+
+
+def _ark_words(value) -> str:
+    from core import discord_logic
+    return discord_logic.ARK_MODE_WORDS[discord_logic.ark_mode(value)]
 
 
 def _esc(s: str) -> str:

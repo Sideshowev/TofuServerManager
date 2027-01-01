@@ -52,6 +52,8 @@ class AddServerWizard(ctk.CTkToplevel):
         self.body.pack(fill="both", expand=True, padx=20, pady=(0, 10))
         self.footer = ctk.CTkFrame(self, fg_color="transparent")
         self.footer.pack(fill="x", padx=20, pady=(0, 18))
+        from core.window_fit import keep_on_screen
+        keep_on_screen(self.body, self.footer)
         self.protocol("WM_DELETE_WINDOW", self._close)
         self.show_pick()
 
@@ -89,6 +91,7 @@ class AddServerWizard(ctk.CTkToplevel):
         e = ctk.CTkEntry(self.body, textvariable=self.search_var, height=36,
                          placeholder_text="Search games (e.g. Valheim, ARK, Vintage)")
         e.pack(fill="x", padx=14, pady=(14, 6))
+        e.bind("<Return>", lambda _e: self._pick_first())      # type a name, press Enter
         from core.game_catalog import CATEGORIES
         self._cats = [("popular", "Popular")] + CATEGORIES + [("all", "All")]
         self.cat_var = ctk.StringVar(value="Popular")
@@ -125,7 +128,8 @@ class AddServerWizard(ctk.CTkToplevel):
         cat = next((c[0] for c in getattr(self, "_cats", []) if c[1] == self.cat_var.get()), "all") \
             if hasattr(self, "cat_var") else "all"
         if q:   # searching looks through every game
-            hits = [n for n in names if q in n.lower() or q in (self.presets[n].get("description") or "").lower()]
+            from core.game_catalog import search_games
+            hits = search_games(names, self.presets, q)
         elif cat == "popular":
             hits = [n for n in names if self.presets[n].get("popular")] + ["Custom / Other"]
         elif cat == "all":
@@ -133,6 +137,7 @@ class AddServerWizard(ctk.CTkToplevel):
         else:
             hits = [n for n in names if (self.presets[n].get("category") or "other") == cat]
         hits = hits[:200]
+        self._hits = hits
         if not hits:
             ctk.CTkLabel(self.list_frame, text="No match. Try another name, or pick \"Custom / Other\".",
                          text_color=self.theme["text_muted"]).pack(pady=20)
@@ -148,11 +153,36 @@ class AddServerWizard(ctk.CTkToplevel):
                 kind += " · basic support"
             if self._issue(n):
                 kind += " · known problem"
-            row = ctk.CTkButton(self.list_frame, text="%s\n%s" % (n, kind), anchor="w", height=48,
-                                corner_radius=8, fg_color=self.theme["bg_input"],
-                                hover_color=self.theme["border"], text_color=self.theme["text_light"],
-                                command=lambda name=n: self.show_details(name))
-            row.pack(fill="x", padx=6, pady=3)
+            self._game_row(n, kind).pack(fill="x", padx=6, pady=3)
+
+    def _game_row(self, name, kind):
+        """One game in the list: its name, and under it how it installs - both lined up on
+        the left (a two-line button centred the second line). Click anywhere on it."""
+        t = self.theme
+        row = ctk.CTkFrame(self.list_frame, fg_color=t["bg_input"], corner_radius=8, cursor="hand2")
+        top = ctk.CTkLabel(row, text=name, anchor="w", justify="left", text_color=t["text_light"],
+                           font=("Bahnschrift SemiBold", 13))
+        top.pack(fill="x", padx=12, pady=(7, 0))
+        sub = ctk.CTkLabel(row, text=kind, anchor="w", justify="left", text_color=t["text_muted"],
+                           font=("Segoe UI", 11), height=18)
+        sub.pack(fill="x", padx=12, pady=(0, 7))
+
+        def hover(on):
+            try:
+                row.configure(fg_color=t["border"] if on else t["bg_input"])
+            except Exception:
+                pass
+        for w in (row, top, sub):
+            w.bind("<Button-1>", lambda _e, n=name: self.show_details(n))
+            w.bind("<Enter>", lambda _e: hover(True))
+            w.bind("<Leave>", lambda _e: hover(False))
+        return row
+
+    def _pick_first(self):
+        """Enter in the search box: open the first game in the list."""
+        hits = [h for h in getattr(self, "_hits", []) if h != "Custom / Other"] or getattr(self, "_hits", [])
+        if hits and self.search_var.get().strip():
+            self.show_details(hits[0])
 
     # -- step 2 ---------------------------------------------------------------------
     def show_details(self, game: str):
@@ -187,9 +217,9 @@ class AddServerWizard(ctk.CTkToplevel):
         if not base:
             base = str(Path(self.app.base_dir_for_wizard()) / "GameServers")
         default_name = game if game != "Custom / Other" else "My Server"
-        existing = {s.get("name") for s in self.mgr.load_servers()}
+        existing = {str(s.get("name") or "").strip().casefold() for s in self.mgr.load_servers()}
         name, i = default_name, 2
-        while name in existing:
+        while name.casefold() in existing:
             name, i = "%s %d" % (default_name, i), i + 1
 
         self.name_var = ctk.StringVar(value=name)
@@ -245,8 +275,8 @@ class AddServerWizard(ctk.CTkToplevel):
             self.base_var.set(d)
 
     def _target_dir(self) -> str:
-        safe = "".join(c if c.isalnum() or c in " -_." else "_" for c in self.name_var.get()).strip() or "server"
-        return os.path.join(self.base_var.get().strip(), safe)
+        from core import new_server
+        return new_server.server_dir(self.base_var.get().strip(), self.name_var.get(), self.mgr.load_servers())
 
     def _update_final(self):
         try:
@@ -259,20 +289,18 @@ class AddServerWizard(ctk.CTkToplevel):
         if not name:
             self.err_lbl.configure(text="Give the server a name.")
             return
-        if any(s.get("name") == name for s in self.mgr.load_servers()):
+        from core import new_server
+        if new_server.name_taken(self.mgr.load_servers(), name):
             self.err_lbl.configure(text="A server with that name already exists.")
             return
         if not self.base_var.get().strip():
             self.err_lbl.configure(text="Choose a folder.")
             return
-        port = None
-        if self.port_var.get().strip():
-            try:
-                port = int(self.port_var.get())
-                assert 1 <= port <= 65535
-            except Exception:
-                self.err_lbl.configure(text="The port must be a number from 1 to 65535.")
-                return
+        try:
+            port = new_server.check_port(self.port_var.get())
+        except ValueError as e:
+            self.err_lbl.configure(text=str(e))
+            return
         self._pending = {"name": name, "dir": self._target_dir(), "port": port,
                          "auto": bool(self.auto_var.get()), "restart": bool(self.restart_var.get())}
         if self._ask:
@@ -403,7 +431,7 @@ class AddServerWizard(ctk.CTkToplevel):
             "autoRestart": self._pending["restart"],
             "manualStart": not self._pending["auto"],
             "folder": "",
-            "id": "srv_" + str(int(time.time() * 1000)),
+            "id": __import__("core.new_server", fromlist=["x"]).new_id(self.mgr.load_servers()),
         }
 
     def _save_entry(self) -> Optional[dict]:

@@ -109,9 +109,8 @@ def check(mgr, force: bool = False, fetch: Callable = None, now: Optional[float]
         out["latest"] = data.get("latest")
     p = _state_path(mgr)
     os.makedirs(os.path.dirname(p), exist_ok=True)
-    with open(p + ".tmp", "w", encoding="utf-8") as f:
-        json.dump(out, f, indent=1)
-    os.replace(p + ".tmp", p)
+    from core import safe_write
+    safe_write.write_text(p, json.dumps(out, indent=1))
     return cached(mgr)
 
 

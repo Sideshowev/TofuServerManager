@@ -62,10 +62,33 @@ def _run(mgr, firewall: bool) -> dict:
         port_plan, pairs = None, []
     javas = None
     disks_seen = set()
+    seen_dirs: Dict[str, str] = {}
+    seen_vs: Dict[str, str] = {}
     for srv in servers:
         sid = srv["id"]
         st = statuses.get(sid, {})
+        d_key = os.path.normcase(os.path.abspath(srv["directory"])).rstrip("\\/") if srv.get("directory") else ""
+        if d_key and d_key in seen_dirs:
+            items.append(_item(srv, "problem", "Same folder as %s" % seen_dirs[d_key],
+                               "Two servers in one folder overwrite each other's worlds and settings. "
+                               "Give this server a folder of its own in Edit Server."))
+        elif d_key:
+            seen_dirs[d_key] = srv.get("name") or sid
         kind = gi.kind(srv)
+        if kind == "vintage-story":
+            try:
+                from server_manager import vs_data_path
+                v_key = os.path.normcase(os.path.abspath(vs_data_path(srv))).rstrip("\\/")
+            except Exception:
+                v_key = ""
+            if v_key and v_key in seen_vs:
+                items.append(_item(srv, "problem", "Same Vintage Story data folder as %s" % seen_vs[v_key],
+                                   "Both servers use %s, so they share one world, one serverconfig.json and one "
+                                   "Mods folder. In Edit Server, add --dataPath \"%s\" to this server's launch "
+                                   "options (and copy its Saves there first if it should keep its world)."
+                                   % (vs_data_path(srv), os.path.join(srv.get("directory") or "", "Data"))))
+            elif v_key:
+                seen_vs[v_key] = srv.get("name") or sid
         d0 = srv.get("directory") or ""
         if d0 and not os.path.isdir(d0):
             share = d0.startswith("\\\\") or d0.startswith("//")
@@ -140,7 +163,8 @@ def _run(mgr, firewall: bool) -> dict:
             if not ok:
                 from core import rcon_setup
                 auto = rcon_setup.supported(srv)
-                items.append(_item(srv, "warning", "RCON is off",
+                title = "Telnet console is off" if prof.get("protocol") == "telnet" else "RCON is off"
+                items.append(_item(srv, "warning", title,
                                    "%s ignores its console, so Tofu can't warn players, save before "
                                    "backups or stop it cleanly (it gets force-stopped). %s"
                                    % (prof.get("name", "This game"),
@@ -167,7 +191,8 @@ def _run(mgr, firewall: bool) -> dict:
                                "%s. Make a new backup now%s." % ("; ".join(chk.get("problems") or []).capitalize(),
                                                                 (" - the last one known to restore is " + good)
                                                                 if good else ""), "backup"))
-        has_backup_schedule = isinstance(sched.get(sid), dict) and bool((sched.get(sid) or {}).get("backup"))
+        from core.schedules import first_of_kind
+        has_backup_schedule = first_of_kind(sched.get(sid), "backup") is not None
         newest = os.path.getmtime(b[0]["path"]) if b else None
         if not has_backup_schedule:
             if newest is None:
@@ -212,9 +237,10 @@ def _run(mgr, firewall: bool) -> dict:
             mode = boot_task.mode()
             if boot_task.old_task_left():
                 items.append(_item(None, "warning", "Start-at-boot needs setting up again",
-                                   "It was set up before the app was renamed and still starts the old program "
-                                   "file, which updating removed. Set up \"Start Tofu when the PC turns on\" "
-                                   "again (Settings > Nightly restart).", "nightly"))
+                                   "It was set up before the app was renamed and starts the old program, which may "
+                                   "still be running your servers. Stop the servers, then set up \"Start Tofu "
+                                   "when the PC turns on\" again (Settings > Nightly restart): that also closes "
+                                   "the old program. Then turn the Watchdog on.", "nightly"))
             if nightly.config(mgr)["enabled"] and mode is None and boot_task.installed() is False:
                 items.append(_item(None, "warning", "Nightly restart is on, but Tofu only starts when someone "
                                    "signs in", "Set up \"Start Tofu when the PC turns on\" so the servers come "
@@ -266,6 +292,8 @@ def _run(mgr, firewall: bool) -> dict:
                                                                    "s" if len(ports) > 1 else "", shown),
                            "They can't run at the same time like this. Fix automatically gives the server "
                            "that isn't running its own free ports.", "ports"))
+    for prob in getattr(mgr, "file_problems", None) or []:    # damaged data files Tofu recovered from
+        items.append(_item(None, "problem", prob["title"], prob["fix"]))
     items.sort(key=lambda i: (ORDER.get(i["level"], 3), i.get("server") or ""))
     counts = {lvl: sum(1 for i in items if i["level"] == lvl) for lvl in ORDER}
     return {"items": items, "counts": counts, "checked_at": time.time()}

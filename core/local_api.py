@@ -142,5 +142,11 @@ class AgentClient:
                 return json.loads(e.read().decode("utf-8"))
             except Exception:
                 return {"success": False, "error": f"agent HTTP {e.code}"}
+        except TimeoutError:
+            # the Watchdog took the request and is still busy with it (an update before a start, a slow
+            # stop): it hasn't gone away, so don't say it can't be reached
+            return {"success": False, "pending": True,
+                    "error": "The Watchdog is still working on it (no answer within %d seconds). The server "
+                             "list shows how it goes." % int(timeout)}
         except Exception as e:
             return {"success": False, "error": f"Could not reach the Watchdog (Tofu's background service): {e}"}

@@ -60,10 +60,11 @@ def _settings(mgr, server_id) -> dict:
         g = quick_settings.get(mgr, server_id)
     except Exception:
         return {}
-    if not g.get("supported"):
+    fields = g.get("fields") if g.get("supported") else g.get("current")   # a cluster map: as it runs
+    if not fields:
         return {}
     out = {"name": None, "password": None, "players": None}
-    for f in g.get("fields") or []:
+    for f in fields:
         label = (f.get("label") or "").lower()
         if label in ("server name", "server message (motd)") and out["name"] is None:
             out["name"] = str(f.get("value") or "").strip().strip('"') or None
@@ -100,17 +101,8 @@ def _last_backup(mgr, server_id) -> Optional[float]:
 
 
 def schedule_text(cfg: dict) -> str:
-    if cfg.get("mode") == "daily":
-        times = [str(t) for t in cfg.get("times") or []]
-        return "Every day at " + ", ".join(times) if times else "Every day"
-    try:
-        h = float(cfg.get("hours", 24) or 24)
-    except (TypeError, ValueError):
-        h = 24.0
-    if h >= 24 and h % 24 == 0:
-        d = int(h // 24)
-        return "Every day" if d == 1 else "Every %d days" % d
-    return "Every hour" if h == 1 else "Every %g hours" % h
+    from core.schedules import describe
+    return describe(cfg)
 
 
 # --------------------------------------------------------------------------- #
@@ -181,7 +173,8 @@ def items(mgr, server_id: str, status: Optional[dict] = None, reach: Optional[di
 
     # 4. backups
     sched = (K["schedules"] if "schedules" in K else _schedules(mgr)).get(server_id) or {}
-    bcfg = sched.get("backup") if isinstance(sched, dict) else None
+    from core.schedules import first_of_kind
+    bcfg = first_of_kind(sched, "backup")
     night = K["nightly"] if "nightly" in K else _nightly(mgr)
     last = K["last_backup"] if "last_backup" in K else _last_backup(mgr, server_id)
     tail = " Last one %s." % ago(last, now) if last else ""

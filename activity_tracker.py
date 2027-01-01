@@ -253,3 +253,16 @@ class ActivityTracker:
             count += 1
             d -= timedelta(days=1)
         return count
+
+
+def activity_text(summary: dict) -> str:
+    """The few words beside a server's name: "Played today", "Nobody played for 3 days"...
+    Nothing for a server that has never run, so a new server isn't called idle."""
+    if not summary or not summary.get("has_history"):
+        return ""
+    days = int(summary.get("consecutive_inactive_days") or 0)
+    if days <= 0:
+        return "Played today"
+    if days >= 30:
+        return "Nobody played for 30+ days"
+    return "Nobody played for %d day%s" % (days, "" if days == 1 else "s")

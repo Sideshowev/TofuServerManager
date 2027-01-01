@@ -21,11 +21,13 @@ from __future__ import annotations
 import os
 import subprocess
 import tempfile
+import time
 from typing import List, Optional
 from xml.sax.saxutils import escape
 
 TASK_NAME = "Tofu Server Manager Agent"
 OLD_TASK_NAME = "BaoBun Agent"      # made before the rename; it starts the old program file
+OLD_PROGRAM = "BaoBunCP.exe"
 
 
 def current_user() -> str:
@@ -95,10 +97,18 @@ def write_xml(parts: List[str], workdir: str, folder: Optional[str] = None, logo
     return path
 
 
+def retire_old_commands() -> List[str]:
+    """Take away the start-at-boot task from before the rename and close the old program it started.
+
+    That program runs as administrator, so neither the installer nor Tofu can close it without this
+    prompt, and until then it keeps running the servers with old code. No /T: game servers it started
+    aren't closed with it (the new Watchdog takes them over)."""
+    return ['schtasks /Delete /F /TN "%s"' % OLD_TASK_NAME, "taskkill /F /IM %s" % OLD_PROGRAM]
+
+
 def install_commands(xml_path: str) -> List[str]:
-    return ['schtasks /Create /F /TN "%s" /XML "%s"' % (TASK_NAME, xml_path),
-            'schtasks /Delete /F /TN "%s"' % OLD_TASK_NAME,
-            'del "%s"' % xml_path]
+    return (['schtasks /Create /F /TN "%s" /XML "%s"' % (TASK_NAME, xml_path)]
+            + retire_old_commands() + ['del "%s"' % xml_path])
 
 
 def remove_commands() -> List[str]:
@@ -119,7 +129,7 @@ def installed() -> Optional[bool]:
 
 def old_task_left() -> bool:
     """True when start-at-boot was set up before the rename and not since: that task starts
-    the old program file (BaoBunCP.exe), which is gone after updating."""
+    the old program file (BaoBunCP.exe). Updating removes that file, unless it is still running."""
     if os.name != "nt":
         return False
     try:
@@ -157,6 +167,37 @@ def mode() -> Optional[str]:
     return "password" if "<LogonType>Password</LogonType>" in (r.stdout or "") else "s4u"
 
 
+def password_script(xml: str, user: str) -> str:
+    """The .cmd text for install_with_password. Like hosting.elevated_script it switches the window to
+    UTF-8, so a user name or folder with accents (C:\\Users\\José) reaches schtasks as typed, and doubles
+    every % so a folder like "100% Games" isn't read as a variable."""
+    def q(x):
+        return str(x).replace("%", "%%")
+    lines = ["@echo off", "chcp 65001 >nul", "title Tofu - start at boot",
+             "echo Tofu needs your Windows password once so it can start at boot AND reach network",
+             "echo folders (like backups on another PC). Windows stores it - Tofu never sees it.",
+             "echo.",
+             'schtasks /Create /F /TN "%s" /XML "%s" /RU "%s" /RP *' % (q(TASK_NAME), q(xml), q(user)),
+             "echo.",
+             "if errorlevel 1 goto failed"]
+    lines += [q(c) + " >nul 2>&1" for c in retire_old_commands()]       # only once the new task is there
+    lines += ["echo Done - you can close this window.", "goto end", ":failed",
+              "echo Didn't work - check the password and try again.", ":end",
+             'del "%s" >nul 2>&1' % q(xml), "pause", 'del "%~f0"']
+    return "\r\n".join(lines) + "\r\n"
+
+
+def wait_installed(timeout: float = 20.0, every: float = 1.0, sleep=time.sleep) -> Optional[bool]:
+    """After the admin prompt was accepted: wait until Windows shows the task, so Tofu only says
+    "starts with Windows" when it really does. None when this can't be checked (not Windows)."""
+    deadline = time.time() + timeout
+    while True:
+        ok = installed()
+        if ok or ok is None or time.time() >= deadline:
+            return ok
+        sleep(every)
+
+
 def install_with_password(parts: List[str], workdir: str, folder: Optional[str] = None) -> bool:
     """Like install(), but the task keeps the user's Windows password (typed into a
     Windows console prompt, never into Tofu) so Tofu can reach network shares -
@@ -168,15 +209,8 @@ def install_with_password(parts: List[str], workdir: str, folder: Optional[str] 
         os.makedirs(folder, exist_ok=True)
     xml = write_xml(parts, workdir, folder, logon="Password")
     fd, script = tempfile.mkstemp(prefix="tofusm_task_", suffix=".cmd", dir=folder)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write("@echo off\r\ntitle Tofu - start at boot\r\n")
-        f.write("echo Tofu needs your Windows password once so it can start at boot AND reach network\r\n")
-        f.write("echo folders (like backups on another PC). Windows stores it - Tofu never sees it.\r\n")
-        f.write("echo.\r\n")
-        f.write('schtasks /Create /F /TN "%s" /XML "%s" /RU "%s" /RP *\r\n' % (TASK_NAME, xml, current_user()))
-        f.write("echo.\r\nif errorlevel 1 (echo Didn't work - check the password and try again.) else "
-                "(echo Done - you can close this window.)\r\n")
-        f.write('del "%s" >nul 2>&1\r\npause\r\ndel "%%~f0"\r\n' % xml)
+    with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:     # no BOM: cmd would trip on it
+        f.write(password_script(xml, current_user()))
     rc = ctypes.windll.shell32.ShellExecuteW(None, "runas", "cmd.exe", '/c "%s"' % script, None, 1)
     return rc > 32
 

@@ -13,7 +13,7 @@ shows them the same way everywhere (desktop Players window, web panel, Discord
   /ban, /unban), so the server must be running.
 * Valheim - adminlist.txt, bannedlist.txt, permittedlist.txt (Steam IDs) in the
   save folder; edited directly, the game picks them up while running.
-* ARK - AllowedCheaterAccountIDs.txt (admins) and PlayersExclusiveJoinList.txt
+* ARK - AllowedCheaterAccountIDs.txt (Ascended) or AllowedCheaterSteamIDs.txt (Evolved) (admins) and PlayersExclusiveJoinList.txt
   (allow list, used with -exclusivejoin) in ShooterGame/Saved; bans go over
   RCON (BanPlayer / UnbanPlayer) while running.
 * Anything else whose console has a ban command (Rust, Project Zomboid, ...) gets
@@ -34,6 +34,7 @@ import threading
 import time
 import uuid as uuidlib
 from typing import Dict, List, Optional
+from core import safe_write
 
 LISTS = ("allow", "ban", "admin")
 LIST_LABEL = {"allow": "Allowed to join", "ban": "Banned", "admin": "Admins"}
@@ -75,10 +76,7 @@ def _record(mgr, sid: str, lst: str, action: str, who: dict, by: str, reason: st
             data.setdefault("_names", {})[str(who["id"])] = who["name"]
         p = _ledger_path(mgr)
         os.makedirs(os.path.dirname(p), exist_ok=True)
-        tmp = p + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=1)
-        os.replace(tmp, p)
+        safe_write.write_text(p, json.dumps(data, indent=1), newline=os.linesep)
 
 
 def known_names(mgr) -> Dict[str, str]:
@@ -93,6 +91,7 @@ def history(mgr, sid: str, limit: int = 30) -> List[dict]:
 # small file helpers
 # --------------------------------------------------------------------------- #
 def _read_json(path, default):
+    """For showing a list only. Changes use _list_for_change, which never treats a bad file as empty."""
     try:
         with open(path, encoding="utf-8-sig") as f:
             return json.load(f)
@@ -100,57 +99,95 @@ def _read_json(path, default):
         return default
 
 
+def _read_text(path):
+    """(text, encoding). A missing file is ("", None). A file that can't be opened (antivirus,
+    backup software, another program) raises AccessError, so it is never saved over as if empty.
+    UTF-16 files (some games write them) and stray non-UTF-8 bytes come back unchanged on save."""
+    try:
+        with open(path, "rb") as f:
+            raw = f.read()
+    except FileNotFoundError:
+        return "", None
+    except OSError as e:
+        raise AccessError("Tofu couldn't open %s (%s). Nothing was changed - close any program that has it "
+                          "open and try again." % (os.path.basename(path), e.strerror or e)) from e
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        try:
+            return raw.decode("utf-16"), "utf-16"
+        except UnicodeDecodeError:
+            pass
+    if raw.startswith(b"\xef\xbb\xbf"):
+        return raw[3:].decode("utf-8", "surrogateescape"), "utf-8-sig"
+    return raw.decode("utf-8", "surrogateescape"), "utf-8"
+
+
+def _write_text(path, text, encoding=None):
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    enc = encoding or "utf-8"
+    data = text.encode(enc, "strict" if enc == "utf-16" else "surrogateescape")
+    safe_write.write_bytes(path, data)
+
+
+def _list_for_change(path) -> list:
+    """A player list (whitelist.json, ops.json...) that is about to be changed and saved.
+    A damaged file stops the change: saving would leave only the one new name, and with the
+    allow list on that locks everyone else out."""
+    text, _enc = _read_text(path)
+    if not text.strip():
+        return []
+    try:
+        data = json.loads(text)
+    except ValueError as e:
+        raise AccessError("%s is damaged (%s), so Tofu won't save over it. Nothing was changed - fix or "
+                          "delete the file, then try again." % (os.path.basename(path), e)) from e
+    if not isinstance(data, list):
+        raise AccessError("%s isn't a list of players, so Tofu won't save over it. Nothing was changed."
+                          % os.path.basename(path))
+    return data
+
+
 def _write_json(path, data):
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2)
-    os.replace(tmp, path)
+    safe_write.write_text(path, json.dumps(data, indent=2), newline=os.linesep)
 
 
-def _read_lines(path) -> List[str]:
+def _read_lines(path, strict: bool = False) -> List[str]:
+    """strict=True for a list that is about to be saved: a file that can't be opened stops the change."""
     try:
-        with open(path, encoding="utf-8-sig") as f:
-            return [ln.strip() for ln in f if ln.strip() and not ln.strip().startswith(("//", "#"))]
-    except OSError:
+        text, _enc = _read_text(path)
+    except AccessError:
+        if strict:
+            raise
         return []
+    return [ln.strip() for ln in text.splitlines() if ln.strip() and not ln.strip().startswith(("//", "#"))]
 
 
 def _write_lines(path, lines: List[str], header: Optional[str] = None):
-    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    keep_comments = []
-    try:
-        with open(path, encoding="utf-8-sig") as f:
-            keep_comments = [ln.rstrip("\n") for ln in f if ln.strip().startswith("//")]
-    except OSError:
-        if header:
-            keep_comments = [header]
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write("\n".join(keep_comments + lines) + "\n")
-    os.replace(tmp, path)
+    text, enc = _read_text(path)
+    keep_comments = [ln for ln in text.splitlines() if ln.strip().startswith("//")]
+    if enc is None and header:
+        keep_comments = [header]
+    _write_text(path, "\n".join(keep_comments + lines) + "\n", enc)
 
 
 def _props(path) -> Dict[str, str]:
     out = {}
     try:
-        with open(path, encoding="utf-8") as f:
-            for ln in f:
-                if "=" in ln and not ln.lstrip().startswith("#"):
-                    k, v = ln.split("=", 1)
-                    out[k.strip()] = v.strip()
-    except OSError:
-        pass
+        text, _enc = _read_text(path)
+    except AccessError:
+        return out
+    for ln in text.splitlines():
+        if "=" in ln and not ln.lstrip().startswith("#"):
+            k, v = ln.split("=", 1)
+            out[k.strip()] = v.strip()
     return out
 
 
 def _set_prop(path, key, value):
-    lines = []
-    try:
-        with open(path, encoding="utf-8") as f:
-            lines = f.read().splitlines()
-    except OSError:
-        pass
+    """Change one line of server.properties. A file that can't be opened stops the change (it used to
+    be rewritten with just this one line); the file is replaced in one step, never half-written."""
+    text, enc = _read_text(path)
+    lines = text.splitlines()
     done = False
     for i, ln in enumerate(lines):
         if ln.split("=", 1)[0].strip() == key and not ln.lstrip().startswith("#"):
@@ -158,8 +195,7 @@ def _set_prop(path, key, value):
             done = True
     if not done:
         lines.append("%s=%s" % (key, value))
-    with open(path, "w", encoding="utf-8") as f:
-        f.write("\n".join(lines) + "\n")
+    _write_text(path, "\n".join(lines) + "\n", enc)
 
 
 def _clean_name(name: str) -> str:
@@ -243,7 +279,7 @@ class Minecraft(Adapter):
             self.console(cmd, by)
             return {"name": name, "how": "console"}
         f = {"allow": "whitelist.json", "admin": "ops.json", "ban": "banned-players.json"}[lst]
-        data = [e for e in _read_json(self._p(f), []) if isinstance(e, dict)]
+        data = [e for e in _list_for_change(self._p(f)) if isinstance(e, dict)]
         rest = [e for e in data if str(e.get("name", "")).lower() != name.lower()]
         if action == "add":
             u = self.player_uuid(name)
@@ -383,7 +419,7 @@ class Valheim(Adapter):
             raise AccessError("Valheim needs the player's Steam ID: 17 digits starting 7656119 (Steam profile "
                               "> Account details, or steamid.io).")
         path = os.path.join(self._savedir(), self.FILES[lst])
-        cur = _read_lines(path)
+        cur = _read_lines(path, strict=True)
         cur = [x for x in cur if x != sid] + ([sid] if action == "add" else [])
         _write_lines(path, cur, "// Managed by Tofu - one Steam ID per line")
         return {"id": sid, "how": "file"}
@@ -404,6 +440,8 @@ class Ark(Adapter):
         self.id_kind = "eosid" if asa else "steamid"
         self.id_hint = ("EOS ID (32 letters/numbers - players see it with the 'whoami' console command)" if asa
                         else "Steam ID (17 digits, starts 7656119)")
+        # ARK: Survival Evolved reads its admins from AllowedCheaterSteamIDs.txt; Ascended uses account ids
+        self.admin_file = "AllowedCheaterAccountIDs.txt" if asa else "AllowedCheaterSteamIDs.txt"
 
     def _saved(self, f):
         return os.path.join(self.dir, "ShooterGame", "Saved", f)
@@ -418,7 +456,7 @@ class Ark(Adapter):
         led = (_ledger(self.mgr).get(self.srv["id"]) or {}).get("entries") or {}
         bans = [{"id": e.get("id"), "name": e.get("name"), "reason": e.get("reason")} for e in led.values()
                 if e.get("list") == "ban"]
-        return {"allow": rows("PlayersExclusiveJoinList.txt"), "admin": rows("AllowedCheaterAccountIDs.txt"),
+        return {"allow": rows("PlayersExclusiveJoinList.txt"), "admin": rows(self.admin_file),
                 "ban": bans, "allow_on": "-exclusivejoin" in (self.srv.get("launchArgs") or "").lower()}
 
     def change(self, lst, action, who, reason, by):
@@ -430,8 +468,8 @@ class Ark(Adapter):
                 raise AccessError("Start the server first - ARK bans go through RCON.")
             self.console(("BanPlayer %s" if action == "add" else "UnbanPlayer %s") % x, by)
             return {"id": x, "how": "rcon"}
-        f = {"allow": "PlayersExclusiveJoinList.txt", "admin": "AllowedCheaterAccountIDs.txt"}[lst]
-        cur = [y for y in _read_lines(self._saved(f)) if y.lower() != x.lower()] + ([x] if action == "add" else [])
+        f = {"allow": "PlayersExclusiveJoinList.txt", "admin": self.admin_file}[lst]
+        cur = [y for y in _read_lines(self._saved(f), strict=True) if y.lower() != x.lower()] + ([x] if action == "add" else [])
         _write_lines(self._saved(f), cur)
         return {"id": x, "how": "file", "restart_needed": self.running()}
 
@@ -472,13 +510,15 @@ class ConsoleBans(Adapter):
 
     def change(self, lst, action, who, reason, by):
         name = _clean_name(who)
+        if self.id_kind == "steamid" and not STEAM_ID.match(name):
+            raise AccessError("%s needs the player's %s." % (self.srv.get("name") or "This game", self.id_hint))
         if not self.running():
             raise AccessError("Start the server first - bans go through its console.")
         tmpl = self.ban_cmd if action == "add" else self.unban_cmd
         if not tmpl:
             raise AccessError("This game has no unban command - remove the ban in its own files.")
         self.console(tmpl.replace("{player}", name).replace("{text}", reason or "").strip(), by)
-        return {"name": name, "how": "console"}
+        return {"id": name, "how": "console"} if self.id_kind != "name" else {"name": name, "how": "console"}
 
 
 def adapter_for(mgr, srv: dict) -> Optional[Adapter]:
@@ -493,6 +533,10 @@ def adapter_for(mgr, srv: dict) -> Optional[Adapter]:
         return Valheim(mgr, srv)
     if app in ("2430930", "376030") or srv.get("clusterId"):
         return Ark(mgr, srv)
+    if app == "2394010":        # Palworld: BanPlayer <SteamID> over RCON; unbanning is done in banlist.txt
+        a = ConsoleBans(mgr, srv, "BanPlayer {player}", None)
+        a.id_kind, a.id_hint = "steamid", "Steam ID (17 digits, starts 7656119)"
+        return a
     try:
         from core import quick_commands
         cmds = {c["label"]: c["command"] for c in quick_commands.for_server(srv)}
@@ -513,14 +557,24 @@ def overview(mgr, sid: str) -> dict:
         raise AccessError("Server not found")
     a = adapter_for(mgr, srv)
     if a is None:
-        return {"supported": False, "name": srv.get("name"),
+        try:
+            from core import player_kick
+            online = player_kick.options(mgr, srv)
+        except Exception:
+            online = {"kick": False, "ban": False, "by": "name"}
+        return {"supported": False, "name": srv.get("name"), "online_actions": online,
                 "why": "Tofu doesn't know how this game stores its allow list, bans or admins yet."}
     try:
         data = a.read()
     except Exception as e:
         data = {"error": str(e)}
     running = a.running()
-    return {"supported": True, "name": srv.get("name"), "game": a.label, "lists": list(a.lists),
+    try:
+        from core import player_kick
+        online = player_kick.options(mgr, srv)
+    except Exception:
+        online = {"kick": False, "ban": False, "by": "name"}
+    return {"supported": True, "online_actions": online, "name": srv.get("name"), "game": a.label, "lists": list(a.lists),
             "labels": {k: LIST_LABEL[k] for k in a.lists}, "id_kind": a.id_kind, "id_hint": a.id_hint,
             "allow_toggle": a.allow_toggle, "running": running,
             "needs_running": [x for x in a.needs_running if not running],

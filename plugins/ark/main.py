@@ -65,6 +65,26 @@ class ArkPlugin(ManagedServerPlugin):
     def _rcon(self, srv: Dict[str, Any], command: str) -> bool:
         return self._rcon_text(srv, command) is not None
 
+    def _rcon_sent(self, srv: Dict[str, Any], command: str, timeout: float = 10) -> str:
+        """"done" (answered), "busy" (sent after a good login but no answer yet - ARK only
+        answers SaveWorld once the save is written) or "" (couldn't connect or log in)."""
+        mgr = self.manager
+        if not mgr:
+            return ""
+        info = mgr.get_rcon_info(srv["id"])
+        if not info.get("port") or not info.get("password"):
+            return ""
+        try:
+            import rcon
+            rcon.rcon_command(info["host"], info["port"], info["password"], command,
+                              timeout=timeout, use_marker=False)
+            return "done"
+        except Exception as e:
+            if type(e).__name__ == "RCONNoReply":
+                return "busy"
+            print(f"[WARN] ARK RCON '{command.split()[0]}' failed for {srv.get('name')}: {e}")
+            return ""
+
     def broadcast(self, srv: Dict[str, Any], message: str) -> bool:
         return self._rcon(srv, "Broadcast " + message)
 
@@ -76,27 +96,35 @@ class ArkPlugin(ManagedServerPlugin):
         names = []
         if "no players connected" not in text.lower():
             for line in text.splitlines():
-                pm = re.match(r"^\s*\d+\.\s+(.*?)(?:,\s*[0-9a-fA-F]{16,})?\s*$", line)
+                pm = re.match(r"^\s*\d+\.\s+(.*?)(?:,\s*([0-9a-fA-F]{16,}))?\s*$", line)
                 if pm:
-                    names.append({"name": pm.group(1).strip()})
+                    # the ID lets Tofu kick or ban the player (ARK needs it, not the name)
+                    names.append(dict({"name": pm.group(1).strip()}, **({"id": pm.group(2)} if pm.group(2) else {})))
         args = srv.get("launchArgs") or ""
         m = re.search(r"(?i)(?:-WinLiveMaxPlayers=|[?&]MaxPlayers=)(\d+)", args)
         return {"count": len(names), "max": int(m.group(1)) if m else None, "names": names}
 
+    SAVE_WAIT = 60      # a big map can take this long to answer SaveWorld
+
     def graceful_stop(self, srv: Dict[str, Any]) -> bool:
-        if self._rcon(srv, "SaveWorld"):
-            time.sleep(5)
-            self._rcon(srv, "DoExit")
-            return True
-        return False
+        state = self._rcon_sent(srv, "SaveWorld", timeout=self.SAVE_WAIT)
+        if not state:
+            return False
+        # Sent counts even without an answer: the save is under way, so the server gets
+        # its full stop time instead of a few seconds before it's closed mid-save.
+        time.sleep(5)
+        self._rcon_sent(srv, "DoExit", timeout=10)
+        return True
 
     def stop_timeout(self, srv: Dict[str, Any]) -> int:
         return 120
 
     def pre_backup(self, srv: Dict[str, Any]) -> None:
         mgr = self.manager
-        if mgr and mgr.is_running(srv["id"]) and self._rcon(srv, "SaveWorld"):
-            time.sleep(5)
+        if mgr and mgr.is_running(srv["id"]):
+            state = self._rcon_sent(srv, "SaveWorld", timeout=self.SAVE_WAIT)
+            if state:
+                time.sleep(5 if state == "done" else 20)    # still saving: give it longer before zipping
 
     def save_paths(self, srv: Dict[str, Any]) -> List[str]:
         return ["ShooterGame/Saved/SavedArks", "ShooterGame/Saved/clusters",
