@@ -1034,9 +1034,15 @@ class ServerManager:
                 print(f"[WARN] registry write failed for {server_id}: {e}")
 
     def _set_state(self, server_id: str, state: str, **extra):
-        self._states[server_id] = state
+        """Set and save the state. "crashed" is shown only once its reason is saved, so nobody
+        sees one without the other."""
+        before = self._states.get(server_id)
+        if state != "crashed":
+            self._states[server_id] = state
         self._write_registry(server_id, state=state, owner_pid=os.getpid(),
                              owner_created=_my_create_time(), owner_role=self.role, **extra)
+        if state == "crashed" and self._states.get(server_id) == before:    # not started again meanwhile
+            self._states[server_id] = state
 
     # ── Agent forwarding (GUI side) ──────────────────────
 
@@ -2545,6 +2551,7 @@ class ServerManager:
             except Exception:
                 status["installed"] = None
             info = self.processes.get(sid)
+            shown = self._states.get(sid)        # before the record: a crash saves its reason first
             rec = self._read_registry(sid)
             pid = None
             started = None
@@ -2562,7 +2569,7 @@ class ServerManager:
                 status["consoleAvailable"] = (owner_alive and rec.get("owner_role") == "agent"
                                               and rec.get("console", True))
                 status["restartCount"] = rec.get("restart_count") or 0
-            state = self._states.get(sid) or rec.get("state") or "stopped"
+            state = shown or rec.get("state") or "stopped"
             if pid and rec.get("players_at") and time.time() - rec["players_at"] < 180:
                 status["playerCount"] = rec.get("players")
                 status["maxPlayers"] = rec.get("max_players")
