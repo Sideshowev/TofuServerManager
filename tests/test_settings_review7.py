@@ -131,5 +131,33 @@ class SpaceEngineersPortTests(unittest.TestCase):
         self.assertEqual(port_plan.read_port(srv, rows["game"]["where"]), 27036)
 
 
+class OnePlayerLimitTests(unittest.TestCase):
+    def test_satisfactory_quick_settings_follow_the_launch_option(self):
+        import os
+        import tempfile
+        d = tempfile.mkdtemp()
+        flag = "-ini:Game:[/Script/Engine.GameSession]:MaxPlayers"
+        srv = {"appId": "1690800", "directory": d, "name": "S", "launchArgs": "-log -unattended %s=8" % flag}
+        where = next(f[3] for f in qs.GAMES["1690800"]["fields"] if f[0] == "MaxPlayers")
+        self.assertEqual(str(qs.read_value(srv, where)), "8")
+        os.makedirs(os.path.join(d, "FactoryGame", "Saved", "Config", "WindowsServer"))
+        qs.write_value(srv, where, "6", "int")
+        self.assertIn("%s=6" % flag, srv.pop("_also_args"))
+
+    def test_palworld_players_option(self):
+        import tempfile
+        d = tempfile.mkdtemp()
+        srv = {"appId": "2394010", "directory": d, "name": "P", "launchArgs": "-port=8211 -players=16"}
+        where = next(f[3] for f in qs.GAMES["2394010"]["fields"] if f[0] == "ServerPlayerMaxNum")
+        self.assertEqual(str(qs.read_value(srv, where)), "16")
+        r = qs.write_value(srv, where, "20", "int")
+        self.assertIn("-players=20", r[1] if r[0] == "args" else srv.pop("_also_args"))
+
+    def test_without_the_option_the_file_counts(self):
+        srv = {"appId": "2394010", "directory": "/nowhere", "name": "P", "launchArgs": "-port=8211"}
+        where = next(f[3] for f in qs.GAMES["2394010"]["fields"] if f[0] == "ServerPlayerMaxNum")
+        self.assertIsNone(qs._line_wins(srv, where))
+
+
 if __name__ == "__main__":
     unittest.main()
