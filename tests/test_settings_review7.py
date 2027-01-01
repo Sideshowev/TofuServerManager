@@ -113,5 +113,23 @@ class PalworldEmptyFileTests(unittest.TestCase):
         self.assertIn("Tofu Pals", text)
 
 
+class SpaceEngineersPortTests(unittest.TestCase):
+    def test_ports_are_on_the_ports_page_and_can_be_written(self):
+        import os
+        import tempfile
+        from core import port_plan
+        d = tempfile.mkdtemp()
+        os.makedirs(os.path.join(d, "Content", "CustomWorlds", "Star System"))
+        srv = {"id": "se", "appId": "298740", "name": "SE", "directory": d, "port": 27026,
+               "launchArgs": "-console -path \"%s\"" % os.path.join(d, "Instance")}
+        path = qs._resolve(srv, "{secfg}")
+        self.assertTrue(qs._make_space_engineers_cfg(srv, path))
+        rows = {r["role"]: r for r in port_plan.spec(srv)}
+        self.assertEqual(port_plan.read_port(srv, rows["game"]["where"]), 27026)
+        self.assertEqual(port_plan.read_port(srv, rows["steam"]["where"]), 8776)
+        port_plan.write_port(srv, rows["game"]["where"], 27036)
+        self.assertEqual(port_plan.read_port(srv, rows["game"]["where"]), 27036)
+
+
 if __name__ == "__main__":
     unittest.main()

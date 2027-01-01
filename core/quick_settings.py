@@ -1334,7 +1334,7 @@ SE_FIRST_CFG = """<?xml version="1.0"?>
   </SessionSettings>
   <LoadWorld />
   <IP>0.0.0.0</IP>
-  <SteamPort>8766</SteamPort>
+  <SteamPort>%(steam)d</SteamPort>
   <ServerPort>%(port)d</ServerPort>
   <AsteroidAmount>0</AsteroidAmount>
   <Administrators />
@@ -1363,7 +1363,9 @@ def _make_space_engineers_cfg(srv: dict, path: str) -> bool:
     world = "Star System" if "Star System" in names else names[0]
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8") as fh:
-        fh.write(SE_FIRST_CFG % {"port": int(srv.get("port") or 27016),
+        port = int(srv.get("port") or 27016)
+        step = port - 27016 if 0 < port - 27016 < 1000 else 0     # a second server's Steam port moves with it
+        fh.write(SE_FIRST_CFG % {"port": port, "steam": 8766 + step,
                                  "name": escape(str(srv.get("name") or "Tofu server")),
                                  "world": escape(os.path.join(worlds, world))})    # full path: a relative one isn't found
     return True

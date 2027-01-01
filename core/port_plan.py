@@ -98,6 +98,9 @@ SPECS: Dict[str, List[dict]] = {
     "minecraft": [_r("game", "Game", 25565, ("ini", "server.properties", None, "server-port")),
                   _r("rcon", "RCON", 25575, ("ini", "server.properties", None, "rcon.port"), local=True)],
     "2278520": [_r("game", "Game", 15637, ("json", "enshrouded_server.json", "queryPort"))],
+    # Space Engineers: both ports live in SpaceEngineers-Dedicated.cfg
+    "298740": [_r("game", "Game", 27016, ("xml_el", "{secfg}", "ServerPort")),
+               _r("steam", "Steam", 8766, ("xml_el", "{secfg}", "SteamPort"))],
     # Sons of the Forest: three UDP ports in dedicatedserver.cfg, each needs its own per server
     "2465200": [_r("game", "Game", 8766, ("json", "{sotf}", "GamePort")),
                 _r("query", "Query", 27016, ("json", "{sotf}", "QueryPort")),
